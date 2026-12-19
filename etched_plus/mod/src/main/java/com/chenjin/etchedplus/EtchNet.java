@@ -27,15 +27,20 @@ public final class EtchNet {
         }
     }
     public record Start(ResourceLocation dimension,BlockPos pos,long start,int ticks,int primary,int secondary,
-                        int disc,String track,String owner) {
+                        int disc,String track,String owner,java.util.List<VinylData.Layer> layers) {
         void write(FriendlyByteBuf b) {
             b.writeResourceLocation(dimension).writeBlockPos(pos).writeLong(start);
             b.writeInt(ticks).writeInt(primary).writeInt(secondary).writeInt(disc);
             b.writeUtf(track).writeUtf(owner);
+            b.writeCollection(layers,(buf,l)->{
+                buf.writeEnum(l.pattern()).writeInt(l.color()).writeBoolean(l.clear());
+            });
         }
         Start(FriendlyByteBuf b) {
             this(b.readResourceLocation(),b.readBlockPos(),b.readLong(),b.readInt(),b.readInt(),b.readInt(),
-                    b.readInt(),b.readUtf(),b.readUtf());
+                    b.readInt(),b.readUtf(),b.readUtf(),b.readCollection(
+                            FriendlyByteBuf.limitValue(java.util.ArrayList::new,6),
+                            buf->new VinylData.Layer(buf.readEnum(VinylPattern.class),buf.readInt(),buf.readBoolean())));
         }
     }
     public record End(ResourceLocation dimension,BlockPos pos,boolean cancelled) {}

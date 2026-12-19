@@ -12,7 +12,7 @@ import java.util.concurrent.*;
 import java.util.function.BiConsumer;
 
 public final class Network {
-    private static final String VERSION = "4";
+    private static final String VERSION = "5";
     public static final int UPLOAD_BYTES = 24 * 1024;
     // Exact equality also rejects Forge ABSENT and ACCEPTVANILLA during negotiation.
     private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(

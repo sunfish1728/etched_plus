@@ -29,7 +29,7 @@ import java.util.List;
 @JeiPlugin
 public final class EtchedPlusJei implements IModPlugin {
     @Override public ResourceLocation getPluginUid() { return new ResourceLocation("etched_plus","jei"); }
-    private enum Step { PUMP, TRIM, ETCH }
+    private enum Step { PUMP, PATTERNS, TRIM, ETCH }
     private static final RecipeType<Step> PRESS=RecipeType.create("etched_plus","pressing",Step.class);
     private static final RecipeType<Step> ETCH=RecipeType.create("etched_plus","etching",Step.class);
 
@@ -90,8 +90,10 @@ public final class EtchedPlusJei implements IModPlugin {
                 net.minecraft.world.item.crafting.CookingBookCategory.MISC,
                 net.minecraft.world.item.crafting.Ingredient.of(PressAssets.DYED.get()),
                 DyeRecipe.heatExample(),0.2f,200)));
-        r.addRecipes(PRESS,List.of(Step.PUMP,Step.TRIM));
+        r.addRecipes(PRESS,List.of(Step.PUMP,Step.PATTERNS,Step.TRIM));
         r.addRecipes(ETCH,List.of(Step.ETCH));
+        PressAssets.TEMPLATES.forEach((pattern,item)->r.addIngredientInfo(item.get(),
+                text("template",Component.translatable(pattern.key()))));
         var items = com.chenjin.etchedplus.PressAssets.ITEMS.getEntries();
         for (var item : items) {
             String path = item.getId().getPath();
@@ -116,7 +118,7 @@ public final class EtchedPlusJei implements IModPlugin {
         @Override public RecipeType<Step> getRecipeType() { return type; }
         @Override public Component getTitle() { return text(type==PRESS?"pressing":"etching"); }
         @Override public int getWidth() { return 150; }
-        @Override public int getHeight() { return 64; }
+        @Override public int getHeight() { return 78; }
         @Override public IDrawable getIcon() { return icon; }
         @Override public ResourceLocation getRegistryName(Step step) {
             return new ResourceLocation("etched_plus", "jei/"+step.name().toLowerCase(java.util.Locale.ROOT));
@@ -124,16 +126,23 @@ public final class EtchedPlusJei implements IModPlugin {
 
         @Override public void setRecipe(IRecipeLayoutBuilder b,Step step,IFocusGroup focuses) {
             Item input=switch(step) {
-                case PUMP -> PressAssets.HOT.get();
+                case PUMP,PATTERNS -> PressAssets.HOT.get();
                 case TRIM -> PressAssets.ROUGH.get();
                 case ETCH -> EtchedItems.BLANK_MUSIC_DISC.get();
             };
             Item output=switch(step) {
-                case PUMP -> PressAssets.ROUGH.get();
+                case PUMP,PATTERNS -> PressAssets.ROUGH.get();
                 case TRIM -> EtchedItems.BLANK_MUSIC_DISC.get();
                 case ETCH -> EtchedItems.ETCHED_MUSIC_DISC.get();
             };
             b.addSlot(INPUT,step==Step.PUMP?49:17,5).setStandardSlotBackground().addItemStack(new ItemStack(input));
+            if (step==Step.PATTERNS) {
+                b.addSlot(INPUT,49,5).setStandardSlotBackground().addItemStacks(List.of(new ItemStack(PressAssets.HOT.get()),
+                        new ItemStack(PressAssets.PELLETS.get()),new ItemStack(PressAssets.RESIN.get()),
+                        new ItemStack(PressAssets.DYED.get()),new ItemStack(Items.RED_DYE)));
+                b.addSlot(CATALYST,131,5).setStandardSlotBackground().addItemStacks(
+                        PressAssets.TEMPLATES.values().stream().map(item->new ItemStack(item.get())).toList());
+            }
             if (step==Step.TRIM)
                 b.addSlot(CATALYST,49,5).setStandardSlotBackground().addItemStack(new ItemStack(Items.SHEARS))
                         .addTooltipCallback((slot,tip)->tip.add(text("durability")));
@@ -149,6 +158,7 @@ public final class EtchedPlusJei implements IModPlugin {
                 case PUMP -> text("pump",Config.SERVER.isLoaded()?Config.PUMPS.get():4,
                         Config.SERVER.isLoaded()?Config.BLACK_COOL.get():90,
                         Config.SERVER.isLoaded()?Config.COOL.get():60);
+                case PATTERNS -> text("patterns");
                 case TRIM -> text("durability");
                 case ETCH -> text("url");
             };

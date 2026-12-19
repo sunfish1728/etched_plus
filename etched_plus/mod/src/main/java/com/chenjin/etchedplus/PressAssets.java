@@ -29,7 +29,13 @@ public final class PressAssets {
     static final RegistryObject<SoundEvent> STEP = sound("step"), SLAM = sound("slam"), HISS = sound("hiss"), TRIM = sound("trim");
     static final RegistryObject<RecipeSerializer<TrimRecipe>> CUT = RECIPES.register("trim",
             TrimRecipe.Serializer::new);
+    public static final java.util.Map<VinylPattern,RegistryObject<Item>> TEMPLATES=new java.util.EnumMap<>(VinylPattern.class);
+    static VinylPattern pattern(ItemStack stack) {
+        for (var entry:TEMPLATES.entrySet()) if (stack.is(entry.getValue().get())) return entry.getKey();
+        return null;
+    }
     static {
+        for (var pattern:VinylPattern.values()) if (pattern.level>0) TEMPLATES.put(pattern,item(pattern.template()));
         RECIPES.register("smelting",()->new VinylCooking<>(RecipeSerializer.SMELTING_RECIPE,VinylCooking.Heat::new));
         RECIPES.register("blasting",()->new VinylCooking<>(RecipeSerializer.BLASTING_RECIPE,VinylCooking.Recycle::new));
     }
@@ -42,6 +48,7 @@ public final class PressAssets {
         return SOUNDS.register(path,()->SoundEvent.createVariableRangeEvent(new ResourceLocation("etched_plus",path)));
     }
     static void register(IEventBus bus) {
+        TemplateLoot.register(bus);
         BLOCKS.register(bus);
         ITEMS.register(bus);
         TYPES.register(bus);
@@ -50,6 +57,7 @@ public final class PressAssets {
         bus.addListener((BuildCreativeModeTabContentsEvent event)->{
             if (event.getTabKey()==CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(MACHINE.get());
             if (event.getTabKey()==CreativeModeTabs.INGREDIENTS) {
+                TEMPLATES.values().forEach(item->event.accept(item.get()));
                 event.accept(VinylData.CLEAR.stack(RESIN.get(),1));
                 event.accept(VinylData.SAMPLE.stack(DYED.get(),1));
                 for (var item : java.util.List.of(PELLETS,HOT,COLD,ROUGH))

@@ -1,0 +1,13 @@
+{
+  "sources": [
+    {
+      "type": "minecraft:directory",
+      "source": "vinyl_pattern",
+      "prefix": "vinyl_pattern/"
+    },
+    {
+      "type": "minecraft:single",
+      "resource": "etched_plus:etching/disc_top"
+    }
+  ]
+}

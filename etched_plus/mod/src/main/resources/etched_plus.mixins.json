@@ -5,6 +5,6 @@
   "compatibilityLevel": "JAVA_17",
   "refmap": "etched_plus.refmap.json",
   "mixins": ["EtchingMenuMixin", "EtchingResultMixin", "HopperMixin", "DiscRecipeMixin", "FurnaceMixin"],
-  "client": ["OnlineAudioMixin", "EtchingScreenMixin"],
+  "client": ["PatternAtlasMixin", "PatternTintMixin", "OnlineAudioMixin", "EtchingScreenMixin"],
   "injectors": { "defaultRequire": 1 }
 }

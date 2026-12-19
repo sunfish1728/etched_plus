@@ -4,6 +4,15 @@ import net.minecraft.nbt.CompoundTag;
 
 public final class PressRules {
     public enum State { EMPTY, LOADED, PRESSING, FLASHED }
+    enum Addition { ACCEPT, REFUSE, STARTED, FULL }
+    static Addition addition(boolean cold,int pumps,int layers,int max) {
+        if (pumps>0) return Addition.STARTED;
+        if (cold) return Addition.REFUSE;
+        return layers>=max?Addition.FULL:Addition.ACCEPT;
+    }
+    static VinylData.Layer paint(VinylPattern template,VinylPattern material,VinylData data) {
+        return new VinylData.Layer(template==null?material:template,data.color(),data.kind().equals("clear"));
+    }
     enum Input { HOT, COLD, SHEARS, TAKE, OTHER }
     enum Action { INSERT, REFUSE, STEP, START, WAIT, TAKE, TRIM, HINT, DISABLED }
     static final int DURATION = 50;

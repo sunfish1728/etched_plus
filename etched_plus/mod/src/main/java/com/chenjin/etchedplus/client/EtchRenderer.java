@@ -56,8 +56,18 @@ final class EtchRenderer {
         float r=(float)timeline.diameter()/2;
         var matrix=pose.last().pose();
         int disc=job.disc();
-        if ((disc>>>24)==0) disc|=0xff000000; // protocol 4 RGB is opaque
+        if ((disc>>>24)==0) disc|=0xff000000; // legacy RGB is opaque
         quad(matrix,TOP,-r,-r,2*r,disc);
+        for (var layer:job.layers()) {
+            var sprite=PatternAtlas.sprite("top",layer);
+            var b=begin(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+            int color=0xff000000|layer.tint();
+            b.vertex(matrix,-r,0,-r).uv(sprite.getU0(),sprite.getV0()).color(color).endVertex();
+            b.vertex(matrix,-r,0,r).uv(sprite.getU0(),sprite.getV1()).color(color).endVertex();
+            b.vertex(matrix,r,0,r).uv(sprite.getU1(),sprite.getV1()).color(color).endVertex();
+            b.vertex(matrix,r,0,-r).uv(sprite.getU1(),sprite.getV0()).color(color).endVertex();
+            Tesselator.getInstance().end();
+        }
         float cut=clamp(timeline.value("groove_progress",t));
         float glow=clamp(timeline.value("glow",t));
         float flash=clamp(1-(t-cue)*4);

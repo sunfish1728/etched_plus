@@ -34,7 +34,7 @@ record VinylCooking<T extends AbstractCookingRecipe>(RecipeSerializer<T> delegat
                     r.getExperience(),r.getCookingTime());
         }
         @Override public ItemStack assemble(Container furnace, RegistryAccess access) {
-            return VinylData.body(furnace.getItem(0).getTag()).stack(getResultItem(access).getItem(),1);
+            return VinylData.body(furnace.getItem(0).getTag()).recycle().stack(getResultItem(access).getItem(),1);
         }
     }
 }

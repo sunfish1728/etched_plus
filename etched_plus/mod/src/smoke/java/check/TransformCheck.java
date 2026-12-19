@@ -188,6 +188,17 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert transformer.transformClass(env,name,node);
         assert Arrays.stream(apply.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
                 && m.name.contains("etchedPlus$recipes"));
+        for (var hook:List.of(
+                List.of("net.minecraft.client.renderer.texture.SpriteLoader","stitch","m_261295_","etchedPlus$shade"),
+                List.of("net.minecraft.client.color.item.ItemColors","getColor","m_92676_","etchedPlus$tint"))) {
+            name=hook.get(0);
+            node=service.getClassNode(name);
+            var method=node.methods.stream().filter(m->m.name.equals(hook.get(1))).findFirst().orElseThrow();
+            method.name=hook.get(2);
+            assert transformer.transformClass(env,name,node);
+            assert Arrays.stream(method.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
+                    && m.name.contains(hook.get(3))) : name;
+        }
         var stream=service.getClassNode("com.chenjin.etchedplus.client.DecodedStream");
         for (String expected:List.of("m_6206_","m_7118_"))
             assert stream.methods.stream().anyMatch(m->m.name.equals(expected)) : expected;

@@ -18,6 +18,14 @@ import net.minecraftforge.eventbus.api.*;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
 import java.util.*;
+import com.chenjin.etchedplus.client.PatternAtlas;
+import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.BakedQuad;
+import net.minecraft.core.Direction;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraftforge.client.model.data.ModelData;
+import com.mojang.blaze3d.vertex.PoseStack;
 import static com.chenjin.etchedplus.PressAssets.*;
 
 @Mod.EventBusSubscriber(modid="etched_plus",bus=Mod.EventBusSubscriber.Bus.MOD,value=Dist.CLIENT)
@@ -47,7 +55,7 @@ public final class VinylModels {
                 EtchedItems.BLANK_MUSIC_DISC.get());
     }
     private static boolean clear(ItemStack stack) {
-        return VinylData.CLEAR.equals(VinylData.body(stack.getTag()));
+        return VinylData.body(stack.getTag()).kind().equals("clear");
     }
     private static ResourceLocation model(String name) {
         return new ResourceLocation("etched_plus","item/clear_"+name);
@@ -60,20 +68,78 @@ public final class VinylModels {
         var models=event.getModels();
         var blank=models.get(model("blank_music_disc"));
         var discs=PATTERNS.stream().map(p->models.get(model(p+"_etched_music_disc"))).toList();
-        for (String name:List.of("blank_music_disc","etched_music_disc")) {
-            var key=new ModelResourceLocation(new ResourceLocation("etched",name),"inventory");
+        var shapes=Map.of("etched:blank_music_disc","blank","etched:etched_music_disc","etched",
+                "etched_plus:hot_vinyl_puck","puck","etched_plus:cold_vinyl_puck","puck",
+                "etched_plus:rough_vinyl_disc","rough");
+        shapes.forEach((name,shape)->{
+            var key=new ModelResourceLocation(new ResourceLocation(name),"inventory");
+            var cache=new LinkedHashMap<Signature,BakedModel>(32,.75f,true) {
+                @Override protected boolean removeEldestEntry(Map.Entry<Signature,BakedModel> e) { return size()>128; }
+            };
             models.computeIfPresent(key,(id,base)->new BakedModelWrapper<BakedModel>(base) {
                 private final ItemOverrides overrides=new ItemOverrides() {
                     @Override public BakedModel resolve(BakedModel ignored,ItemStack stack,ClientLevel level,
                                                         LivingEntity entity,int seed) {
-                        if (!clear(stack)) return base.getOverrides().resolve(base,stack,level,entity,seed);
-                        if (stack.is(EtchedItems.BLANK_MUSIC_DISC.get())) return blank;
-                        int pattern=EtchedMusicDiscItem.getPattern(stack).ordinal();
-                        return discs.get(pattern<discs.size()?pattern:0);
+                        BakedModel selected=base.getOverrides().resolve(base,stack,level,entity,seed);
+                        if (shape.equals("blank") && clear(stack)) selected=blank;
+                        if (shape.equals("etched") && clear(stack)) {
+                            int pattern=EtchedMusicDiscItem.getPattern(stack).ordinal();
+                            selected=discs.get(pattern<discs.size()?pattern:0);
+                        }
+                        var layers=VinylData.body(stack.getTag()).layers();
+                        if (selected==null || layers.isEmpty()) return selected;
+                        return cache.computeIfAbsent(new Signature(selected,layers),s->new Painted(s,shape));
                     }
                 };
                 @Override public ItemOverrides getOverrides() { return overrides; }
             });
+        });
+    }
+    public static int tint(ItemStack stack,int index) {
+        if (!stack.is(HOT.get()) && !stack.is(COLD.get()) && !stack.is(ROUGH.get())
+                && !stack.is(EtchedItems.BLANK_MUSIC_DISC.get()) && !stack.is(EtchedItems.ETCHED_MUSIC_DISC.get())) return -1;
+        var layers=VinylData.body(stack.getTag()).layers();
+        return index<layers.size()?layers.get(index).tint():-1;
+    }
+    private record Signature(BakedModel model,List<VinylData.Layer> layers) {}
+    private static final class Painted extends BakedModelWrapper<BakedModel> {
+        private final List<BakedQuad> quads;
+        Painted(Signature s,String shape) {
+            super(s.model);
+            var source=s.model.getQuads(null,null,RandomSource.create(42),ModelData.EMPTY,null);
+            var output=new ArrayList<BakedQuad>();
+            for (var q:source) if (q.getTintIndex()<=0) output.add(q);
+            for (int i=0;i<s.layers.size();i++) {
+                var sprite=PatternAtlas.sprite(shape,s.layers.get(i));
+                for (var q:source) {
+                    if (q.getTintIndex()>0 || q.getDirection().getAxis()!=Direction.Axis.Z) continue;
+                    var vertices=q.getVertices().clone();
+                    var old=q.getSprite();
+                    for (int k=0;k<vertices.length;k+=vertices.length/4) {
+                        float u=Float.intBitsToFloat(vertices[k+4]),v=Float.intBitsToFloat(vertices[k+5]);
+                        vertices[k+4]=Float.floatToRawIntBits(sprite.getU(16*(u-old.getU0())/(old.getU1()-old.getU0())));
+                        vertices[k+5]=Float.floatToRawIntBits(sprite.getV(16*(v-old.getV0())/(old.getV1()-old.getV0())));
+                    }
+                    output.add(new BakedQuad(vertices,10+i,q.getDirection(),sprite,q.isShade()));
+                }
+            }
+            // Coplanar, unsorted faces preserve paint order and leave heat and label quads last.
+            for (var q:source) if (q.getTintIndex()>0) output.add(q);
+            quads=List.copyOf(output);
+        }
+        @Override public List<BakedQuad> getQuads(BlockState state,Direction side,RandomSource random) {
+            return side==null?quads:List.of();
+        }
+        @Override public List<BakedQuad> getQuads(BlockState state,Direction side,RandomSource random,ModelData data,RenderType type) {
+            return getQuads(state,side,random);
+        }
+        @Override public List<BakedModel> getRenderPasses(ItemStack stack,boolean fabulous) { return List.of(this); }
+        @Override public List<RenderType> getRenderTypes(ItemStack stack,boolean fabulous) {
+            return List.of(net.minecraftforge.client.ForgeRenderTypes.ITEM_UNSORTED_TRANSLUCENT.get());
+        }
+        @Override public BakedModel applyTransform(ItemDisplayContext context,PoseStack pose,boolean left) {
+            originalModel.applyTransform(context,pose,left);
+            return this;
         }
     }
     @Mod.EventBusSubscriber(modid="etched_plus",value=Dist.CLIENT)
@@ -90,6 +156,11 @@ public final class VinylModels {
             else return;
             event.getToolTip().add(Component.translatable("vinyl.etched_plus."+data.kind(),
                     String.format(Locale.ROOT,"%06X",data.color())));
+            for (var layer:data.layers()) {
+                var line=Component.translatable(layer.pattern().key()).append(String.format(Locale.ROOT," #%06X",layer.color()));
+                if (layer.clear()) line.append(" ").append(Component.translatable("vinyl.etched_plus.clear"));
+                event.getToolTip().add(line);
+            }
         }
     }
 }

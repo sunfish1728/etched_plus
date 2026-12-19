@@ -43,6 +43,17 @@ public final class PressRenderer implements BlockEntityRenderer<PressEntity> {
             out.putBulkData(pose.last(),quad,shade,shade,shade,light,overlay);
         }
     }
+    private void face(PoseStack pose,MultiBufferSource buffers,int light,int overlay,
+                      net.minecraft.client.renderer.texture.TextureAtlasSprite sprite,int rgb,int alpha) {
+        var out=buffers.getBuffer(net.minecraftforge.client.ForgeRenderTypes.ITEM_UNSORTED_TRANSLUCENT.get());
+        for (int i=0;i<4;i++) {
+            boolean right=i==1 || i==2,top=i>=2;
+            out.vertex(pose.last().pose(),right?.5f:-.5f,top?.5f:-.5f,.032f)
+                    .color(rgb>>16&255,rgb>>8&255,rgb&255,alpha)
+                    .uv(right?sprite.getU1():sprite.getU0(),top?sprite.getV0():sprite.getV1())
+                    .overlayCoords(overlay).uv2(light).normal(pose.last().normal(),0,0,1).endVertex();
+        }
+    }
     @Override public void render(PressEntity press,float partial,PoseStack pose,MultiBufferSource buffers,int light,int overlay) {
         pose.pushPose();
         pose.translate(.5,0,.5);
@@ -56,15 +67,30 @@ public final class PressRenderer implements BlockEntityRenderer<PressEntity> {
             pose.mulPose(Axis.XP.rotationDegrees(-90));
             float size=stack.is(PressAssets.ROUGH.get())?.79f:.61f+.17f*depth;
             pose.scale(size,size,.55f);
-            // Use the synced stack so item overrides, alpha and the untinted heat overlay also apply here.
-            Minecraft.getInstance().getItemRenderer().renderStatic(stack,ItemDisplayContext.NONE,light,overlay,
-                    pose,buffers,press.getLevel(),0);
+            var data=press.painted();
+            if (data.layers().isEmpty()) {
+                Minecraft.getInstance().getItemRenderer().renderStatic(stack,ItemDisplayContext.NONE,light,overlay,
+                        pose,buffers,press.getLevel(),0);
+            } else {
+                var atlas=Minecraft.getInstance().getTextureAtlas(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
+                face(pose,buffers,light,overlay,atlas.apply(new ResourceLocation("etched_plus:etching/disc_top")),
+                        data.color(),data.kind().equals("clear")?160:255);
+                for (var layer:data.layers())
+                    face(pose,buffers,light,overlay,com.chenjin.etchedplus.client.PatternAtlas.sprite("top",layer),layer.tint(),255);
+            }
             pose.popPose();
         }
         pose.translate(-.5,0,-.5);
         pose.pushPose();
         pose.translate(0,-4.4f*depth/16,0);
         part(PLATEN,pose,buffers,light,overlay);
+        if (!press.template().isEmpty()) {
+            pose.translate(.5,10.5/16,2.35/16);
+            pose.mulPose(Axis.YP.rotationDegrees(180));
+            pose.scale(.24f,.24f,.2f);
+            Minecraft.getInstance().getItemRenderer().renderStatic(press.template(),ItemDisplayContext.NONE,light,overlay,
+                    pose,buffers,press.getLevel(),0);
+        }
         pose.popPose();
         pose.translate(3/16f,14/16f,0);
         pose.mulPose(Axis.ZP.rotationDegrees(-27*depth));

@@ -31,7 +31,7 @@ public final class Config {
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
     static final ForgeConfigSpec.IntValue PICKUP;
     public static final ForgeConfigSpec.BooleanValue PRESS_ENABLED, DISC_SMELTING;
-    public static final ForgeConfigSpec.IntValue COOL, BLACK_COOL, PUMPS;
+    public static final ForgeConfigSpec.IntValue COOL, BLACK_COOL, MAX_LAYERS, PUMPS;
     static final ForgeConfigSpec COMMON;
     static {
         var b = new ForgeConfigSpec.Builder();
@@ -77,6 +77,7 @@ public final class Config {
         b.pop();
         b.push("pressing");
         PRESS_ENABLED = b.define("enabled",true);
+        MAX_LAYERS = b.defineInRange("maxLayers",3,1,6);
         BLACK_COOL = b.defineInRange("blackCoolSeconds",90,10,600);
         COOL = b.defineInRange("coolSeconds",60,10,600);
         PUMPS = b.defineInRange("pumpsRequired",4,1,20);

@@ -40,7 +40,7 @@ public final class RecordPress extends BaseEntityBlock {
     }
     @Override public void onRemove(BlockState state,Level level,BlockPos pos,BlockState next,boolean moving) {
         if (!state.is(next.getBlock()) && !level.isClientSide && level.getBlockEntity(pos) instanceof PressEntity press)
-            popResource(level,pos,press.removeContent());
+            press.dropAll(stack->popResource(level,pos,stack));
         super.onRemove(state,level,pos,next,moving);
     }
 }

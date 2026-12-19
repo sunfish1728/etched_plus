@@ -2,7 +2,10 @@ package com.chenjin.etchedplus;
 
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.*;
-import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.*;
+import java.util.*;
+import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.item.DyeItem;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.game.ClientboundBlockEntityDataPacket;
 import net.minecraft.server.level.ServerLevel;
@@ -18,6 +21,9 @@ import static com.chenjin.etchedplus.PressRules.*;
 
 public final class PressEntity extends BlockEntity {
     private ItemStack content=ItemStack.EMPTY;
+    private ItemStack template=ItemStack.EMPTY;
+    private final List<ItemStack> additions=new ArrayList<>();
+    private final List<VinylData.Layer> paint=new ArrayList<>();
     private State state=State.EMPTY;
     private int pumps;
     private long started;
@@ -29,6 +35,13 @@ public final class PressEntity extends BlockEntity {
     @Override protected void saveAdditional(CompoundTag tag) {
         super.saveAdditional(tag);
         tag.put("Content",content.save(new CompoundTag()));
+        if (!template.isEmpty()) tag.put("Template",template.save(new CompoundTag()));
+        if (!additions.isEmpty()) {
+            var items=new ListTag();
+            for (var item:additions) items.add(item.save(new CompoundTag()));
+            tag.put("Additions",items);
+            tag.put("Paint",VinylData.BLACK.with(paint).encode());
+        }
         tag.putString("State",state.name());
         tag.putInt("Pumps",pumps);
         tag.putLong("Started",started);
@@ -36,6 +49,17 @@ public final class PressEntity extends BlockEntity {
     @Override public void load(CompoundTag tag) {
         super.load(tag);
         content=ItemStack.of(tag.getCompound("Content"));
+        template=ItemStack.of(tag.getCompound("Template"));
+        additions.clear();
+        paint.clear();
+        var items=tag.getList("Additions",Tag.TAG_COMPOUND);
+        var wrapper=new CompoundTag();
+        wrapper.put(VinylData.KEY,tag.getCompound("Paint"));
+        var layers=VinylData.read(wrapper).layers();
+        for (int i=0;i<items.size();i++) {
+            var item=ItemStack.of(items.getCompound(i));
+            add(item,i<layers.size()?layers.get(i):orphanLayer(item));
+        }
         state=content.isEmpty()?State.EMPTY:State.valueOf(tag.getString("State"));
         pumps=tag.getInt("Pumps");
         started=tag.getLong("Started");
@@ -47,6 +71,43 @@ public final class PressEntity extends BlockEntity {
         level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
     }
     public ItemStack display() { return content; }
+    ItemStack template() { return template; }
+    VinylData painted() {
+        var base=VinylData.body(content.getTag());
+        var layers=new ArrayList<>(base.layers());
+        layers.addAll(paint);
+        return base.with(layers);
+    }
+    void add(ItemStack item,VinylData.Layer layer) {
+        additions.add(item);
+        paint.add(layer);
+    }
+    // 載入時加料多於解析出的層：補一層。紋路依物品種類（熱餅→大理石、顆粒→潑濺、染料→漩渦），顏色取自物品，未知為白 0xF9FFFE。
+    private static VinylData.Layer orphanLayer(ItemStack item) {
+        if (item.is(PressAssets.HOT.get()) || item.is(PressAssets.COLD.get()))
+            return paint(null,VinylPattern.MARBLE,VinylData.body(item.getTag()));
+        if (item.is(PressAssets.PELLETS.get()) || item.is(PressAssets.DYED.get()) || item.is(PressAssets.RESIN.get()))
+            return paint(null,VinylPattern.SPLATTER,item.is(PressAssets.RESIN.get())?VinylData.CLEAR:
+                    item.is(PressAssets.DYED.get())?VinylData.pellet(item):VinylData.BLACK);
+        DyeColor dye=item.getItem() instanceof DyeItem d?d.getDyeColor():DyeColor.getColor(item);
+        if (dye==null && item.is(DyeColor.BLACK.getTag())) dye=DyeColor.BLACK;
+        if (dye==null) return paint(null,VinylPattern.SWIRL,VinylData.dyed(0xF9FFFE));
+        var mix=new DyeRecipe.Mix();
+        mix.dye(dye);
+        return paint(null,VinylPattern.SWIRL,VinylData.dyed(mix.rgb()));
+    }
+    List<ItemStack> drain() {
+        var result=List.copyOf(additions);
+        additions.clear();
+        paint.clear();
+        return result;
+    }
+    void dropAll(java.util.function.Consumer<ItemStack> drop) {
+        drop.accept(removeContent());
+        drain().forEach(drop);
+        drop.accept(template);
+        template=ItemStack.EMPTY;
+    }
     public float depth(float partial) {
         if (state==State.LOADED) return Math.min(.55f,.55f*pumps/Config.PUMPS.get());
         if (state!=State.PRESSING) return 0;
@@ -80,7 +141,8 @@ public final class PressEntity extends BlockEntity {
         }
         if (elapsed>=4 && elapsed<34 && elapsed%3==1) press.particles(ParticleTypes.CLOUD,5);
         if (done(press.started,level.getGameTime())) {
-            press.content=VinylData.make(PressAssets.ROUGH.get(),press.content);
+            press.content=press.painted().stack(PressAssets.ROUGH.get(),1);
+            press.drain();
             press.state=State.FLASHED;
             press.sync();
         }
@@ -102,16 +164,70 @@ public final class PressEntity extends BlockEntity {
         player.getInventory().add(stack);
         if (!stack.isEmpty()) Block.popResource(level,worldPosition.above(),stack);
     }
+    private boolean addMaterial(Player player,ItemStack stack) {
+        VinylPattern material;
+        VinylData color;
+        boolean cold=stack.is(PressAssets.COLD.get());
+        if (cold || stack.is(PressAssets.HOT.get())) {
+            material=VinylPattern.MARBLE;
+            color=VinylData.body(stack.getTag());
+        } else if (stack.is(PressAssets.PELLETS.get()) || stack.is(PressAssets.DYED.get()) || stack.is(PressAssets.RESIN.get())) {
+            material=VinylPattern.SPLATTER;
+            color=stack.is(PressAssets.RESIN.get())?VinylData.CLEAR:
+                    stack.is(PressAssets.DYED.get())?VinylData.pellet(stack):VinylData.BLACK;
+        } else {
+            if (stack.isEmpty()) return false;
+            DyeColor dye=stack.getItem() instanceof DyeItem item?item.getDyeColor():DyeColor.getColor(stack);
+            if (dye==null && stack.is(DyeColor.BLACK.getTag())) dye=DyeColor.BLACK;
+            if (dye==null) return false;
+            material=VinylPattern.SWIRL;
+            var mix=new DyeRecipe.Mix();
+            mix.dye(dye);
+            color=VinylData.dyed(mix.rgb());
+        }
+        var result=addition(cold || content.is(PressAssets.COLD.get()),pumps,painted().layers().size(),Config.MAX_LAYERS.get());
+        if (result==Addition.ACCEPT) {
+            add(stack.split(1),paint(PressAssets.pattern(template),material,color));
+            sync();
+        } else player.displayClientMessage(Component.translatable("press.etched_plus."+result.name().toLowerCase(Locale.ROOT)),true);
+        return true;
+    }
+    // 蹲下空手取模板：只有台上沒有餅或毛邊唱片、且不在壓製中時才取回。
+    static boolean takesTemplate(boolean sneaking,boolean handEmpty,ItemStack content,State state,ItemStack template) {
+        return sneaking && handEmpty && content.isEmpty() && state!=State.PRESSING && !template.isEmpty();
+    }
+    // 放模板：創造模式只複製一份，不扣手上的模板；生存模式照舊扣一個。
+    static ItemStack takeOne(ItemStack held,boolean creative) {
+        return creative?held.copyWithCount(1):held.split(1);
+    }
     void click(Player player,InteractionHand hand) {
         cool();
         var offhand=player.getOffhandItem();
         if (hand==InteractionHand.MAIN_HAND && player.getMainHandItem().isEmpty() && !player.isShiftKeyDown()
-                && ((state==State.EMPTY && (offhand.is(PressAssets.HOT.get()) || offhand.is(PressAssets.COLD.get())))
+                && (PressAssets.pattern(offhand)!=null
+                || ((state==State.LOADED || state==State.PRESSING) && !offhand.isEmpty())
+                || (state==State.EMPTY && (offhand.is(PressAssets.HOT.get()) || offhand.is(PressAssets.COLD.get())))
                 || (state==State.FLASHED && TrimRecipe.shears(offhand))))
             hand=InteractionHand.OFF_HAND;
         var held=player.getItemInHand(hand);
         var checked=HotPuck.check(held,level);
         if (checked!=held) player.setItemInHand(hand,checked);
+        if (Config.PRESS_ENABLED.get()) {
+            if (PressAssets.pattern(checked)!=null) {
+                var old=template;
+                template=takeOne(checked,player.getAbilities().instabuild);
+                if (!old.isEmpty()) give(player,old);
+                sync();
+                return;
+            }
+            if (takesTemplate(player.isShiftKeyDown(),checked.isEmpty(),content,state,template)) {
+                give(player,template);
+                template=ItemStack.EMPTY;
+                sync();
+                return;
+            }
+            if ((state==State.LOADED || state==State.PRESSING) && addMaterial(player,checked)) return;
+        }
         Input input=checked.isEmpty() && player.isShiftKeyDown()?Input.TAKE:
                 checked.is(PressAssets.HOT.get())?Input.HOT:checked.is(PressAssets.COLD.get())?Input.COLD:
                 TrimRecipe.shears(checked)?Input.SHEARS:Input.OTHER;
@@ -126,7 +242,10 @@ public final class PressEntity extends BlockEntity {
                 content=checked.split(1);
                 state=State.LOADED;
             }
-            case TAKE -> give(player,removeContent());
+            case TAKE -> {
+                give(player,removeContent());
+                for (var item:drain()) give(player,item);
+            }
             case STEP,START -> {
                 pumps++;
                 play(PressAssets.STEP.get(),.75f+.4f*pumps/Config.PUMPS.get());

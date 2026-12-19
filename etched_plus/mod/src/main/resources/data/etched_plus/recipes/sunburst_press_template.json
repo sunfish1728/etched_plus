@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "pattern": [
+    "III",
+    "ITI",
+    "IRI"
+  ],
+  "key": {
+    "I": {
+      "item": "minecraft:iron_ingot"
+    },
+    "T": {
+      "item": "etched_plus:sunburst_press_template"
+    },
+    "R": {
+      "item": "etched_plus:resin_pellets"
+    }
+  },
+  "result": {
+    "item": "etched_plus:sunburst_press_template",
+    "count": 2
+  }
+}

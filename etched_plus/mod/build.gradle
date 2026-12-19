@@ -196,14 +196,14 @@ tasks.register('phaseThreeCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseThreeCheck' }
 
-['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck'].each { taskName, checkClass ->
+['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck','phaseTenCheck':'PhaseTenCheck'].each { taskName, checkClass ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.smoke.runtimeClasspath
         mainClass = "com.chenjin.etchedplus.${checkClass}"
         enableAssertions = true
     }
 }
-tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck' }
+tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck','phaseTenCheck' }
 
 // Standalone Forge lacks the launch-time event transformations. Use the local
 // vanilla classes for the inventory and NBT checks only, without a game launch.
@@ -228,7 +228,7 @@ def prepareVanilla = tasks.register('preparePhaseSevenClasses', JavaExec) {
         args '--input', source.singleFile, '--output', vanillaClasses.get().asFile, '--map', names.singleFile, '--threads', '2'
     }
 }
-tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck'] }.configureEach {
+tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck','phaseTenCheck'] }.configureEach {
     dependsOn prepareVanilla
     classpath = files(vanillaClasses) + classpath
 }

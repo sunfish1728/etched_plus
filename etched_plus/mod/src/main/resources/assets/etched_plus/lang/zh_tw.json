@@ -74,5 +74,22 @@
   "vinyl.etched_plus.black": "碳黑",
   "vinyl.etched_plus.clear": "透明",
   "vinyl.etched_plus.dyed": "彩膠 #%s",
-  "jei.etched_plus.dyed_vinyl_pellets": "將 1～8 份樹脂膠粒或彩膠粒與至少一份染料無序合成，合計最多 9 格。投入幾份膠粒就產出幾份。混色方式與皮革相同，每份彩膠粒的原色也會參與混色。"
+  "jei.etched_plus.dyed_vinyl_pellets": "將 1～8 份樹脂膠粒或彩膠粒與至少一份染料無序合成，合計最多 9 格。投入幾份膠粒就產出幾份。混色方式與皮革相同，每份彩膠粒的原色也會參與混色。",
+  "pattern.etched_plus.marble": "大理石紋",
+  "pattern.etched_plus.splatter": "潑濺點",
+  "pattern.etched_plus.swirl": "漩渦",
+  "pattern.etched_plus.split": "半半",
+  "item.etched_plus.split_press_template": "半半壓紋模板",
+  "pattern.etched_plus.rings": "同心圓",
+  "item.etched_plus.rings_press_template": "同心圓壓紋模板",
+  "pattern.etched_plus.sunburst": "放射",
+  "item.etched_plus.sunburst_press_template": "放射壓紋模板",
+  "pattern.etched_plus.gradient": "漸層",
+  "item.etched_plus.gradient_press_template": "漸層壓紋模板",
+  "pattern.etched_plus.stars": "星點",
+  "item.etched_plus.stars_press_template": "星點壓紋模板",
+  "press.etched_plus.full": "紋路已達層數上限",
+  "press.etched_plus.started": "開始壓桿後無法加料",
+  "jei.etched_plus.patterns": "壓桿前加料：熱餅為大理石紋，膠粒為潑濺點，染料為漩渦。裝上模板可指定紋路。",
+  "jei.etched_plus.template": "右鍵裝上模板，之後每次加料都會印出「%s」。可重複使用，蹲下空手右鍵取回。"
 }

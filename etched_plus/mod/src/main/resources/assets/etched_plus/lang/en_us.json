@@ -74,5 +74,22 @@
   "vinyl.etched_plus.black": "Carbon black",
   "vinyl.etched_plus.clear": "Clear",
   "vinyl.etched_plus.dyed": "Dyed vinyl #%s",
-  "jei.etched_plus.dyed_vinyl_pellets": "Combine 1–8 resin or dyed pellets with one or more dyes (9 slots total). Each pellet yields one pellet. Dyes mix like leather. Each dyed pellet adds its existing colour."
+  "jei.etched_plus.dyed_vinyl_pellets": "Combine 1–8 resin or dyed pellets with one or more dyes (9 slots total). Each pellet yields one pellet. Dyes mix like leather. Each dyed pellet adds its existing colour.",
+  "pattern.etched_plus.marble": "Marble",
+  "pattern.etched_plus.splatter": "Splatter",
+  "pattern.etched_plus.swirl": "Swirl",
+  "pattern.etched_plus.split": "Split",
+  "item.etched_plus.split_press_template": "Split Press Template",
+  "pattern.etched_plus.rings": "Rings",
+  "item.etched_plus.rings_press_template": "Rings Press Template",
+  "pattern.etched_plus.sunburst": "Sunburst",
+  "item.etched_plus.sunburst_press_template": "Sunburst Press Template",
+  "pattern.etched_plus.gradient": "Gradient",
+  "item.etched_plus.gradient_press_template": "Gradient Press Template",
+  "pattern.etched_plus.stars": "Stars",
+  "item.etched_plus.stars_press_template": "Stars Press Template",
+  "press.etched_plus.full": "Layer limit reached",
+  "press.etched_plus.started": "Add materials before pumping",
+  "jei.etched_plus.patterns": "Before pumping: hot puck = marble, pellet = splatter, dye = swirl. Templates override patterns.",
+  "jei.etched_plus.template": "Right-click to install. All new layers use %s. Sneak and right-click empty-handed to retrieve this reusable template."
 }
