@@ -14,16 +14,16 @@ public final class PhaseSixCheck {
         var root=Path.of("src/main/resources/assets/etched_plus");
         try (var reader=Files.newBufferedReader(root.resolve("etching_anim/etch.json"))) {
             var line=Timeline.parse(reader);
-            assert line.duration()==8 && line.diameter()==10;
-            assert line.time(30,60)==4 && line.time(300,600)==4 && line.time(601,600)==8;
-            assert line.value("groove_progress",0)==0 && line.value("groove_progress",8)==1;
-            assert line.value("label_alpha",8)==1;
+            assert line.duration()==20 && line.diameter()==10;
+            assert line.time(30,60)==10 && line.time(300,600)==10 && line.time(601,600)==20;
+            assert line.value("groove_progress",0)==0 && line.value("groove_progress",20)==1;
+            assert line.value("label_alpha",20)==1;
             assert line.events().stream().anyMatch(e->e.preview_audio() && e.until()>e.t());
             var pops=line.events().stream().filter(Timeline.Event::pop).toList();
             var sounds=line.events().stream().filter(e->"etched_plus:etching.pop".equals(e.sound())).toList();
-            assert pops.size()==1 && sounds.size()==1 && pops.get(0).t()==7.9 && sounds.get(0).t()==7.9;
+            assert pops.size()==1 && sounds.size()==1 && pops.get(0).t()==19.9 && sounds.get(0).t()==19.9;
             assert Math.abs(line.value("disc_drop_px",.46)-5.25)<1e-6;
-            assert line.value("disc_drop_px",7.9)>0 && line.value("disc_drop_px",8)==6;
+            assert line.value("disc_drop_px",19.9)>0 && line.value("disc_drop_px",20)==6;
             assert line.angle(6,160)>line.angle(5,160);
         }
         assert Timeline.ease("linear",.25)==.25 && Timeline.ease("in",.25)==.0625;

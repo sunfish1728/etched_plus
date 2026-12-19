@@ -68,7 +68,7 @@ public final class Config {
         b.pop();
         b.push("etching");
         ETCH = b.define("enabled",true);
-        SECONDS = b.defineInRange("animationSeconds",8.0,3.0,30.0);
+        SECONDS = b.defineInRange("durationSeconds",20.0,3.0,60.0);
         EJECT = b.defineEnum("ejectMode",Eject.POP);
         PICKUP = b.defineInRange("ownerPickupSeconds",5,0,60);
         b.pop();
