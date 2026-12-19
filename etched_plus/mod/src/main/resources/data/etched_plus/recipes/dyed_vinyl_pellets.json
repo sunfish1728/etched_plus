@@ -1,0 +1,19 @@
+{
+  "type": "etched_plus:dye_vinyl",
+  "ingredients": [
+    [
+      {
+        "item": "etched_plus:resin_pellets"
+      },
+      {
+        "item": "etched_plus:dyed_vinyl_pellets"
+      }
+    ],
+    {
+      "tag": "forge:dyes"
+    }
+  ],
+  "result": {
+    "item": "etched_plus:dyed_vinyl_pellets"
+  }
+}

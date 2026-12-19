@@ -46,7 +46,7 @@ public final class EtchJobs extends SavedData {
     boolean busy(BlockPos pos) { return jobs.containsKey(pos); }
     private static EtchNet.Start packet(ServerLevel level,JobData j) {
         return new EtchNet.Start(level.dimension().location(),BlockPos.of(j.position()),j.start(),j.ticks(),
-                j.primary(),j.secondary(),j.discColor(),j.track(),j.name());
+                j.primary(),j.secondary(),VinylData.animation(j.result().getCompound("tag"),j.discColor()),j.track(),j.name());
     }
     void start(ServerLevel level,BlockPos pos,ServerPlayer player,EtchingMenu menu,ItemStack result,String track) {
         if (busy(pos) || !level.getBlockState(pos).is(EtchedBlocks.ETCHING_TABLE.get())) return;

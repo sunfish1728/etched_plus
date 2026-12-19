@@ -1,0 +1,17 @@
+{
+  "type": "etched_plus:smelting",
+  "ingredient": {
+    "item": "etched_plus:resin_pellets"
+  },
+  "result": {
+    "item": "etched_plus:hot_vinyl_puck",
+    "nbt": {
+      "etched_plus:vinyl": {
+        "kind": "clear",
+        "layers": []
+      }
+    }
+  },
+  "experience": 0.2,
+  "cookingtime": 200
+}

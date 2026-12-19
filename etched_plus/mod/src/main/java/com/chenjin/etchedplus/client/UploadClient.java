@@ -4,6 +4,7 @@ import com.chenjin.etchedplus.*;
 import com.chenjin.etchedplus.UploadNetwork.*;
 import com.chenjin.etchedplus.audio.AudioFormatSniffer;
 import gg.moonflower.etched.client.screen.EtchingScreen;
+import static com.chenjin.etchedplus.EtchLayout.UPLOAD;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.*;
@@ -72,8 +73,12 @@ public final class UploadClient {
     }
 
     @SubscribeEvent public static void init(ScreenEvent.Init.Post e) {
-        if (e.getScreen() instanceof EtchingScreen screen && field(screen) != null)
-            e.addListener(new UploadButton(EtchPanel.leftSide(screen)?screen.getGuiLeft()-24:screen.getGuiLeft()+178, screen.getGuiTop()+24));
+        if (e.getScreen() instanceof EtchingScreen screen && field(screen) != null) {
+            boolean compact=Config.ETCH.get();
+            int left=screen.getGuiLeft();
+            e.addListener(new UploadButton(left+(compact?UPLOAD.x():left>=80?-24:178),
+                    screen.getGuiTop()+(compact?UPLOAD.y():24),compact));
+        }
     }
 
     @SubscribeEvent public static void closing(ScreenEvent.Closing e) {
@@ -89,8 +94,10 @@ public final class UploadClient {
     static class UploadButton extends AbstractButton {
         private Limits last;
         private boolean busy;
-        UploadButton(int x,int y) {
-            super(x,y,20,18,msg("title"));
+        private final boolean compact;
+        UploadButton(int x,int y,boolean compact) {
+            super(x,y,compact?UPLOAD.w():20,compact?UPLOAD.h():18,msg("title"));
+            this.compact=compact;
             refresh();
         }
         private void refresh() {
@@ -113,6 +120,10 @@ public final class UploadClient {
         @Override protected void renderWidget(GuiGraphics g,int mx,int my,float tick) {
             if (last != limits || busy != (current != null)) refresh();
             int x = getX(), y = getY();
+            if (compact) {
+                g.blit(EtchPanel.GUI,x,y,56,!active?32:isHoveredOrFocused()?16:0,16,16,128,128);
+                return;
+            }
             g.blit(TEXTURE,x,y,0,!active ? 36 : isHoveredOrFocused() ? 18 : 0,20,18,64,64);
             if (current != null && !Config.ETCH.get()) {
                 int pct = current.percent;

@@ -46,5 +46,37 @@
         "name": "minecraft:block.note_block.bass"
       }
     ]
+  },
+  "press.step": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.piston.extend"
+      }
+    ]
+  },
+  "press.slam": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.anvil.land"
+      }
+    ]
+  },
+  "press.hiss": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.lava.extinguish"
+      }
+    ]
+  },
+  "press.trim": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.sheep.shear"
+      }
+    ]
   }
 }

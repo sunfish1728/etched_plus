@@ -1,6 +1,6 @@
 # Etched Plus（唱片模組：附屬）
 
-版本：0.5.5
+版本：0.7.1
 
 Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 附屬模組。
 
@@ -8,12 +8,15 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 - **YouTube／Bilibili 網址直接蝕刻成唱片**：伺服器自動下載官方 yt-dlp（SHA-256 校驗），抓原始音軌存進伺服器音訊倉庫；玩家不需要安裝或設定任何東西。支援 BV／av／b23.tv 短網址。
 - **本機音訊檔上傳**：蝕刻台旁的上傳鈕可以選電腦裡的音檔，分段上傳到伺服器（多人可用）。預設上限 15 MB，可設定。
 - **內建 Java 解碼器（不需要 ffmpeg）**：額外支援 m4a／AAC-LC（含分段式 fMP4）、Opus（Ogg／WebM）、FLAC、AIFF；mp3、ogg vorbis、wav 照用 Etched 原生解碼。播放時串流解碼，記憶體與 CPU 占用低。
-- **蝕刻台改版**：分階段狀態（取得資訊 → 排隊 → 下載 % → 驗證 → 就緒／失敗原因）、就緒資訊卡；按「蝕刻」後關閉介面，桌上播約 20 秒的蝕刻動畫（最後 6 秒小聲試聽），最後唱片從桌上彈出（前 5 秒只有蝕刻者能撿）。
-- 裝了 JEI 時，JEI 會自動避開本模組加在蝕刻台旁的按鈕與狀態卡。
+- **蝕刻台改版**：上傳鈕、蝕刻鈕、狀態列都收在蝕刻台面板內；按下「蝕刻」前不顯示成品。狀態分階段（取得資訊 → 排隊 → 下載 % → 驗證 → 就緒／失敗原因），下載中切換標籤圖樣或材料不會重來。按「蝕刻」後關閉介面，桌上播約 20 秒的蝕刻動畫（最後 6 秒小聲試聽），最後唱片從桌上彈出（前 5 秒只有蝕刻者能撿）。
+- **黑膠壓片**：黑膠粒（煤／木炭＋黑染料＋史萊姆球）→ 熔爐 → 熱黑膠餅（會冷卻，冷了回爐）→ **唱片壓片機**（世界內右鍵，連按壓桿）→ 毛邊唱片 → 剪刀修邊 → Etched 空白唱片。高爐可把唱片熔回熱餅。
+- **彩膠與透明膠**：樹脂膠粒（史萊姆球＋蜜脾）壓出半透明唱片；樹脂膠粒加染料成彩膠粒（混色方式同原版皮革）。顏色一路保留到蝕刻後的唱片。黑膠（碳黑）熱餅冷卻 90 秒，彩膠／透明膠 60 秒。
+- **JEI**：所有配方可查，另有「唱片壓製」「唱片蝕刻」分類。
 
 ## 安裝
 - 伺服器與玩家都要安裝 Etched 3.0.4 與本模組（網路協定版本需一致）。
-- 伺服器設定檔 `etched_plus-server.toml`（存檔的 `serverconfig/`）：上傳大小、配額、格式、權限、線上下載開關、yt-dlp 路徑、傳輸限速、蝕刻動畫長度等。
+- 伺服器設定檔 `etched_plus-server.toml`（存檔的 `serverconfig/`）：上傳大小、配額、格式、權限、線上下載開關、yt-dlp 路徑、傳輸限速、蝕刻動畫長度、壓片（冷卻秒數、壓桿次數）等。
+- 共用設定檔 `etched_plus-common.toml`：`pressing.allowDiscSmelting` 可關掉 Etched 原本「熔爐燒唱片得空白唱片」的配方。
 - 玩家端設定檔 `etched_plus-client.toml`：快取大小、解碼緩衝、試聽音量、粒子等。
 
 ## 指令
@@ -34,7 +37,7 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 etched_plus\mod\build-jar.bat
 ```
 
-成品在 `etched_plus/dist/etched_plus-0.5.5.jar`。
+成品在 `etched_plus/dist/etched_plus-0.7.1.jar`。
 
 ## 授權
 GNU GPL v3.0（與 Etched 相同），見 `LICENSE`。內含的第三方函式庫見 `THIRD_PARTY_NOTICES.md`。

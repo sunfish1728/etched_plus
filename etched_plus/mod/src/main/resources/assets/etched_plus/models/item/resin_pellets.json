@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "etched_plus:item/resin_pellets"
+  },
+  "render_type": "minecraft:translucent"
+}

@@ -30,6 +30,9 @@ public final class Config {
     public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME;
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
     static final ForgeConfigSpec.IntValue PICKUP;
+    public static final ForgeConfigSpec.BooleanValue PRESS_ENABLED, DISC_SMELTING;
+    public static final ForgeConfigSpec.IntValue COOL, BLACK_COOL, PUMPS;
+    static final ForgeConfigSpec COMMON;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("upload");
@@ -72,7 +75,17 @@ public final class Config {
         EJECT = b.defineEnum("ejectMode",Eject.POP);
         PICKUP = b.defineInRange("ownerPickupSeconds",5,0,60);
         b.pop();
+        b.push("pressing");
+        PRESS_ENABLED = b.define("enabled",true);
+        BLACK_COOL = b.defineInRange("blackCoolSeconds",90,10,600);
+        COOL = b.defineInRange("coolSeconds",60,10,600);
+        PUMPS = b.defineInRange("pumpsRequired",4,1,20);
+        b.pop();
         SERVER = b.build();
+
+        b = new ForgeConfigSpec.Builder();
+        DISC_SMELTING = b.define("pressing.allowDiscSmelting",true);
+        COMMON = b.build();
 
         b = new ForgeConfigSpec.Builder();
         CACHE = b.comment("Verified audio cache capacity in MiB.").defineInRange("cache.maxSizeMB", 1024, 1, 1048576);

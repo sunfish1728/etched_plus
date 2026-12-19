@@ -196,11 +196,39 @@ tasks.register('phaseThreeCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseThreeCheck' }
 
-['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck'].each { taskName, checkClass ->
+['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck'].each { taskName, checkClass ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.smoke.runtimeClasspath
         mainClass = "com.chenjin.etchedplus.${checkClass}"
         enableAssertions = true
     }
 }
-tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck' }
+tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck' }
+
+// Standalone Forge lacks the launch-time event transformations. Use the local
+// vanilla classes for the inventory and NBT checks only, without a game launch.
+def fgCache = new File(gradle.gradleUserHomeDir, 'caches/minecraftforge/forgegradle')
+def vanillaClasses = layout.buildDirectory.file('smoke/vanilla.jar')
+def prepareVanilla = tasks.register('preparePhaseSevenClasses', JavaExec) {
+    dependsOn 'compileJava'
+    classpath = files(fileTree(new File(fgCache, 'mavenizer/caches/maven/mcp-tools')) {
+        include '**/ForgeAutoRenamingTool-*-all.jar'
+    })
+    mainClass = 'net.minecraftforge.fart.Main'
+    def source = fileTree(new File(fgCache, 'mavenizer/caches/mcp')) {
+        include "**/mcp_config/${minecraft_version}-*/joined/rename/rename.jar"
+    }
+    def names = fileTree(new File(fgCache, 'slime-launcher/cache')) {
+        include "**/forge/${minecraft_version}-${forge_version}/mappings/srgs/*/srg-mcp.srg"
+    }
+    inputs.files(source, names)
+    outputs.file(vanillaClasses)
+    doFirst {
+        standardOutput = OutputStream.nullOutputStream()
+        args '--input', source.singleFile, '--output', vanillaClasses.get().asFile, '--map', names.singleFile, '--threads', '2'
+    }
+}
+tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck'] }.configureEach {
+    dependsOn prepareVanilla
+    classpath = files(vanillaClasses) + classpath
+}

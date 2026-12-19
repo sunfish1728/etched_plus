@@ -1,0 +1,9 @@
+{
+  "type": "etched_plus:smelting",
+  "ingredient": {
+    "item": "etched_plus:cold_vinyl_puck"
+  },
+  "result": "etched_plus:hot_vinyl_puck",
+  "experience": 0,
+  "cookingtime": 100
+}

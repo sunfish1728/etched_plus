@@ -1,0 +1,215 @@
+{
+  "parent": "minecraft:block/block",
+  "textures": {
+    "particle": "etched_plus:block/press_grain",
+    "die": "etched_plus:block/press_die",
+    "steel": "etched_plus:block/press_steel",
+    "shaft": "etched_plus:block/press_shaft"
+  },
+  "elements": [
+    {
+      "from": [
+        2.5,
+        10,
+        2.5
+      ],
+      "to": [
+        13.5,
+        11,
+        13.5
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            11.0
+          ],
+          "texture": "#die"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            11.0
+          ],
+          "texture": "#die"
+        },
+        "north": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            1
+          ],
+          "texture": "#die"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            1
+          ],
+          "texture": "#die"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            1
+          ],
+          "texture": "#die"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            11.0,
+            1
+          ],
+          "texture": "#die"
+        }
+      }
+    },
+    {
+      "from": [
+        4,
+        11,
+        4
+      ],
+      "to": [
+        12,
+        11.98,
+        12
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#steel"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            8,
+            8
+          ],
+          "texture": "#steel"
+        },
+        "north": {
+          "uv": [
+            0,
+            0,
+            8,
+            0.9800000000000004
+          ],
+          "texture": "#steel"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            8,
+            0.9800000000000004
+          ],
+          "texture": "#steel"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            8,
+            0.9800000000000004
+          ],
+          "texture": "#steel"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            8,
+            0.9800000000000004
+          ],
+          "texture": "#steel"
+        }
+      }
+    },
+    {
+      "from": [
+        7,
+        11.98,
+        7
+      ],
+      "to": [
+        9,
+        15.99,
+        9
+      ],
+      "faces": {
+        "up": {
+          "uv": [
+            0,
+            0,
+            2,
+            2
+          ],
+          "texture": "#steel"
+        },
+        "down": {
+          "uv": [
+            0,
+            0,
+            2,
+            2
+          ],
+          "texture": "#steel"
+        },
+        "north": {
+          "uv": [
+            0,
+            0,
+            2,
+            4.01
+          ],
+          "texture": "#shaft"
+        },
+        "south": {
+          "uv": [
+            0,
+            0,
+            2,
+            4.01
+          ],
+          "texture": "#shaft"
+        },
+        "east": {
+          "uv": [
+            0,
+            0,
+            2,
+            4.01
+          ],
+          "texture": "#shaft"
+        },
+        "west": {
+          "uv": [
+            0,
+            0,
+            2,
+            4.01
+          ],
+          "texture": "#shaft"
+        }
+      }
+    }
+  ]
+}

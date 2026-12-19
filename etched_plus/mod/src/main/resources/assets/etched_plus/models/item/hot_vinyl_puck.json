@@ -1,0 +1,20 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "etched_plus:item/hot_vinyl_puck"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "etched_plus:vinyl_kind": 0.5
+      },
+      "model": "etched_plus:item/clear_hot_vinyl_puck"
+    },
+    {
+      "predicate": {
+        "etched_plus:vinyl_kind": 1
+      },
+      "model": "etched_plus:item/dyed_hot_vinyl_puck"
+    }
+  ]
+}

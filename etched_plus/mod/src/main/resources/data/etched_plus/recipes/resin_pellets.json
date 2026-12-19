@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "tag": "forge:slimeballs"
+    },
+    {
+      "item": "minecraft:honeycomb"
+    }
+  ],
+  "result": {
+    "item": "etched_plus:resin_pellets",
+    "count": 4,
+    "nbt": {
+      "etched_plus:vinyl": {
+        "kind": "clear",
+        "layers": []
+      }
+    }
+  }
+}

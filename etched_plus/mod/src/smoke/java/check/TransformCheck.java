@@ -88,9 +88,38 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
             for (var insn:method.instructions)
                 if (insn instanceof MethodInsnNode m && m.name.contains("etchedPlus$decode")) injected++;
         assert injected==1 : "Missing production injection";
+        name="gg.moonflower.etched.client.screen.EtchingScreen";
+        node=service.getClassNode(name);
+        assert transformer.transformClass(env,name,node);
+        for (String hook:List.of("editable","boxFocus","screenFocus","keepInput","keepTypedUrl","drawX","drawY","clickX","clickY","arrow","cross")) {
+            long count=node.methods.stream().flatMap(m->Arrays.stream(m.instructions.toArray()))
+                    .filter(i->i instanceof MethodInsnNode m && m.name.contains("etchedPlus$"+hook)).count();
+            assert count==1 : hook;
+        }
         name="gg.moonflower.etched.common.menu.EtchingMenu";
         node=service.getClassNode(name);
         assert transformer.transformClass(env,name,node);
+        var start=node.methods.stream().filter(m->m.name.endsWith("etchedPlus$start")).findFirst().orElseThrow();
+        var async=Arrays.stream(start.instructions.toArray())
+                .filter(i->i instanceof MethodInsnNode m && m.name.equals("supplyAsync")).findFirst().orElseThrow();
+        assert async.getPrevious() instanceof VarInsnNode executor && executor.var==2;
+        assert async.getPrevious().getPrevious() instanceof VarInsnNode task && task.var==1;
+        assert async.getNext().getOpcode()==Opcodes.ARETURN;
+        assert async.getPrevious().getPrevious().getPrevious().getOpcode()==Opcodes.IFNE
+                : "Only the disabled path should return the original future";
+        assert Arrays.stream(start.instructions.toArray()).filter(i->i instanceof FieldInsnNode)
+                .findFirst().orElseThrow() instanceof FieldInsnNode flag && flag.name.equals("ETCH");
+        for (var i=start.instructions.getFirst();i!=async;i=i.getNext())
+            assert !(i instanceof MethodInsnNode m && m.name.equals("begin"));
+        for (String hook:List.of("tracks","status")) {
+            var redirect=node.methods.stream().filter(m->m.name.endsWith("etchedPlus$"+hook)).findFirst().orElseThrow();
+            assert Arrays.stream(redirect.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
+                    && m.name.equals(hook.equals("tracks")?"get":"checkStatus"));
+        }
+        var waiting=service.getClassNode("com.chenjin.etchedplus.EtchSession").methods.stream()
+                .filter(m->m.name.equals("waitingForMaterials")).findFirst().orElseThrow();
+        assert Arrays.stream(waiting.instructions.toArray()).anyMatch(i->i instanceof FieldInsnNode f
+                && f.name.equals("IDLE") && i.getNext().getOpcode()==Opcodes.ICONST_0);
         int redirects=0;
         for (var method:node.methods) if (method.name.equals("lambda$setupResultSlot$6"))
             for (var insn:method.instructions)
@@ -99,7 +128,7 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert node.methods.stream().filter(m->m.name.equals("setUrl"))
                 .flatMap(m->Arrays.stream(m.instructions.toArray()))
                 .anyMatch(i->i instanceof MethodInsnNode m && m.name.contains("etchedPlus$change"));
-        for (String hook:List.of("lock","quick","reset","start","idle","ready","url","status")) {
+        for (String hook:List.of("vinyl","lock","quick","reset","start","idle","ready","url","status")) {
             long count=node.methods.stream().flatMap(m->Arrays.stream(m.instructions.toArray()))
                     .filter(i->i instanceof MethodInsnNode m && m.name.contains("etchedPlus$"+hook)).count();
             assert count>0 : hook;
@@ -115,6 +144,9 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
                     : "Unpinned URL in "+method.name;
         assert node.methods.stream().anyMatch(m->m.name.equals("m_150399_")) : "clicked";
         var slot=service.getClassNode("com.chenjin.etchedplus.EtchSession$1");
+        assert slot.methods.stream().filter(m->m.name.equals("m_6659_"))
+                .flatMap(m->Arrays.stream(m.instructions.toArray()))
+                .anyMatch(i->i instanceof MethodInsnNode m && m.name.equals("hidden"));
         assert slot.methods.stream().anyMatch(m->m.name.equals("m_8010_")) : "mayPickup";
         for (var method:List.of("m_6201_","m_150641_","m_150647_")) refusal(slot,method);
         name="gg.moonflower.etched.common.menu.EtchingMenu$2";
@@ -131,6 +163,31 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert transformer.transformClass(env,name,node);
         assert Arrays.stream(collect.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
                 && m.name.contains("etchedPlus$pickup"));
+        name="net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity";
+        node=service.getClassNode(name);
+        var remove=node.methods.stream().filter(m->m.name.equals("removeItem")).findFirst().orElseThrow();
+        var take=node.methods.stream().filter(m->m.name.equals("removeItemNoUpdate")).findFirst().orElseThrow();
+        remove.name="m_7407_";
+        take.name="m_8016_";
+        assert transformer.transformClass(env,name,node);
+        for (var method:List.of(remove,take)) {
+            String hook=method==remove?"etchedPlus$remove":"etchedPlus$removeNoUpdate";
+            assert Arrays.stream(method.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
+                    && m.name.endsWith(hook)) : method.name;
+        }
+        name="net.minecraft.world.item.crafting.ShapelessRecipe";
+        node=service.getClassNode(name);
+        var display=node.methods.stream().filter(m->m.name.equals("getResultItem")).findFirst().orElseThrow();
+        display.name="m_8043_";
+        assert !transformer.transformClass(env,name,node) : "ShapelessRecipe must stay untouched";
+        name="net.minecraft.world.item.crafting.RecipeManager";
+        node=service.getClassNode(name);
+        var apply=node.methods.stream().filter(m->m.name.equals("apply") && m.desc.startsWith("(Ljava/util/Map;"))
+                .findFirst().orElseThrow();
+        apply.name="m_5787_";
+        assert transformer.transformClass(env,name,node);
+        assert Arrays.stream(apply.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
+                && m.name.contains("etchedPlus$recipes"));
         var stream=service.getClassNode("com.chenjin.etchedplus.client.DecodedStream");
         for (String expected:List.of("m_6206_","m_7118_"))
             assert stream.methods.stream().anyMatch(m->m.name.equals(expected)) : expected;

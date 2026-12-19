@@ -1,0 +1,27 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "vinyl_pellets": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched_plus:vinyl_pellets"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "vinyl_pellets"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "etched_plus:hot_vinyl_puck"
+    ]
+  }
+}

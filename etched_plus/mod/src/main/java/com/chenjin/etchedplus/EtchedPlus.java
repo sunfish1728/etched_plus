@@ -21,7 +21,9 @@ public final class EtchedPlus {
     public EtchedPlus() {
         var bus = FMLJavaModLoadingContext.get().getModEventBus();
         EtchAssets.register(bus);
+        PressAssets.register(bus);
         var mods = ModLoadingContext.get();
+        mods.registerConfig(ModConfig.Type.COMMON, Config.COMMON);
         mods.registerConfig(ModConfig.Type.SERVER, Config.SERVER);
         mods.registerConfig(ModConfig.Type.CLIENT, Config.CLIENT);
         bus.addListener(this::setup);

@@ -1,0 +1,17 @@
+{
+  "type": "etched_plus:blasting",
+  "ingredient": [
+    {
+      "item": "etched:etched_music_disc"
+    },
+    {
+      "item": "etched:blank_music_disc"
+    },
+    {
+      "item": "etched_plus:rough_vinyl_disc"
+    }
+  ],
+  "result": "etched_plus:hot_vinyl_puck",
+  "experience": 0,
+  "cookingtime": 100
+}

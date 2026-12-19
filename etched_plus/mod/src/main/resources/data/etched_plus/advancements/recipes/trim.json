@@ -1,0 +1,27 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "rough_vinyl_disc": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched_plus:rough_vinyl_disc"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "rough_vinyl_disc"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "etched_plus:trim"
+    ]
+  }
+}

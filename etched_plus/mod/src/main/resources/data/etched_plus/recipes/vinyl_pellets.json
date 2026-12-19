@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "tag": "minecraft:coals"
+    },
+    {
+      "tag": "forge:dyes/black"
+    },
+    {
+      "tag": "forge:slimeballs"
+    }
+  ],
+  "result": {
+    "item": "etched_plus:vinyl_pellets",
+    "count": 2,
+    "nbt": {
+      "etched_plus:vinyl": {
+        "kind": "black",
+        "layers": []
+      }
+    }
+  }
+}

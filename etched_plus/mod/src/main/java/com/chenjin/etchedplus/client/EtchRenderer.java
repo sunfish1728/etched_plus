@@ -55,13 +55,15 @@ final class EtchRenderer {
         pose.mulPose(Axis.YP.rotationDegrees((float)-timeline.angle(t,job.ticks())));
         float r=(float)timeline.diameter()/2;
         var matrix=pose.last().pose();
-        quad(matrix,TOP,-r,-r,2*r,job.disc());
+        int disc=job.disc();
+        if ((disc>>>24)==0) disc|=0xff000000; // protocol 4 RGB is opaque
+        quad(matrix,TOP,-r,-r,2*r,disc);
         float cut=clamp(timeline.value("groove_progress",t));
         float glow=clamp(timeline.value("glow",t));
         float flash=clamp(1-(t-cue)*4);
         if (cut>0) {
             float inner=.92f-.52f*cut;
-            ring(matrix,r,inner,1,0x404040,1,true);
+            ring(matrix,r,inner,1,0x404040,(disc>>>24)/255f,true);
             if (glow>0 || flash>0) {
                 RenderSystem.blendFunc(GlStateManager.SourceFactor.SRC_ALPHA,GlStateManager.DestFactor.ONE);
                 ring(matrix,r,inner,1,0xffaa46,.6f*glow,true);
@@ -79,7 +81,7 @@ final class EtchRenderer {
         }
         pose.popPose();
         arm(pose,t);
-        quad(pose.last().pose(),ARM,0,-4,8,0xffffff);
+        quad(pose.last().pose(),ARM,0,-4,8,0xffffffff);
         pose.popPose();
         RenderSystem.depthMask(true);
         RenderSystem.enableCull();
@@ -98,9 +100,8 @@ final class EtchRenderer {
         }
         return b;
     }
-    private static void quad(Matrix4f m,ResourceLocation texture,float x,float z,float size,int color) {
+    private static void quad(Matrix4f m,ResourceLocation texture,float x,float z,float size,int c) {
         var b=begin(texture);
-        int c=color|0xff000000;
         b.vertex(m,x,0,z).uv(0,0).color(c).endVertex();
         b.vertex(m,x,0,z+size).uv(0,1).color(c).endVertex();
         b.vertex(m,x+size,0,z+size).uv(1,1).color(c).endVertex();

@@ -3,6 +3,29 @@ package com.chenjin.etchedplus;
 public final class EtchRules {
     public enum Stage { IDLE, RESOLVING, QUEUED, DOWNLOADING, VERIFYING, READY, FAILED }
     public enum Source { YOUTUBE, BILIBILI, UPLOAD, ETCHED_NATIVE }
+    // Only the URL owns the lookup. Inputs belong to the short-lived result supplier.
+    public static final class Lookup<T> {
+        private final String url;
+        private int percent=-1;
+        private boolean done,refresh;
+        private T data;
+        public Lookup(String url) { this.url=url; }
+        public boolean onSetup(String input) {
+            if (!url.equals(input)) return false;
+            // Even an equivalent replacement stack may have emptied the captured one.
+            refresh=true;
+            return true;
+        }
+        public boolean refreshResult() { return refresh; }
+        public boolean advance(int value) {
+            if (value<=percent) return false;
+            percent=value;
+            return true;
+        }
+        public void finish(T value) { data=value; done=true; }
+        public boolean done() { return done; }
+        public T data() { return data; }
+    }
     enum Outcome { RUNNING, FINISH, REFUND }
     static Outcome scan(boolean loaded,java.util.function.BooleanSupplier table,long now,JobData job) {
         return loaded ? outcome(table.getAsBoolean(),now,job.start(),job.ticks()) : Outcome.RUNNING;

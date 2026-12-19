@@ -1,0 +1,27 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "cold_vinyl_puck": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched_plus:cold_vinyl_puck"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "cold_vinyl_puck"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "etched_plus:reheat"
+    ]
+  }
+}

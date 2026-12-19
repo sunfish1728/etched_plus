@@ -19,8 +19,13 @@ public final class EtchSession {
     }
 
     // Wrap only the third addSlot argument. Preserve Etched's onTake when disabled.
-    public static Slot preview(Slot original) {
+    public static Slot preview(net.minecraft.world.inventory.AbstractContainerMenu menu,Slot original) {
+        boolean etching=menu instanceof EtchingMenu;
         return new Slot(original.container,original.getContainerSlot(),original.x,original.y) {
+            // Container rendering and slot hit testing use isActive. Keep getItem intact.
+            @Override public boolean isActive() {
+                return !EtchLayout.hidden(Config.ETCH.get(),etching,index) && original.isActive();
+            }
             public boolean mayPlace(ItemStack item) { return false; }
             public boolean mayPickup(Player p) { return !Config.ETCH.get() && original.mayPickup(p); }
             @Override public ItemStack remove(int amount) {
@@ -43,7 +48,7 @@ public final class EtchSession {
     private final ItemStack disc,label;
     private final int pattern;
     private Stage stage = Stage.IDLE;
-    private int percent = -1;
+    public final Lookup<TrackData[]> lookup;
     private ItemStack produced = ItemStack.EMPTY;
     private String track = "";
     private String resolvedTrack;
@@ -65,6 +70,7 @@ public final class EtchSession {
         this.player=player;
         this.menu=menu;
         this.url=url==null ? "" : url;
+        lookup=new Lookup<>(this.url);
         disc=item(0).copy();
         label=item(1).copy();
         pattern=menu.getLabelIndex();
@@ -99,11 +105,11 @@ public final class EtchSession {
     private static String clip(String s) { return s.substring(0,Math.min(256,s.length())); }
     public void progress(Stage next,int value,Component reason) {
         if (!EtchRules.progressAllowed(stage,next)) return;
-        if (next==Stage.DOWNLOADING) {
-            if (value<=percent) return;
-            percent=value;
-        }
+        if (next==Stage.DOWNLOADING && !lookup.advance(value)) return;
         send(next,value,reason,null);
+    }
+    public void waitingForMaterials() {
+        send(Stage.IDLE,0,Component.empty(),null);
     }
     public void resolving() { send(Stage.RESOLVING,0,Component.empty(),null); }
     public void produced(ItemStack result) { produced=result.copy(); }

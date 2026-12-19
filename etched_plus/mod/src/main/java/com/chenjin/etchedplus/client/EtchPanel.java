@@ -16,10 +16,11 @@ import net.minecraftforge.client.event.*;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import java.util.Locale;
+import static com.chenjin.etchedplus.EtchLayout.*;
 
 @Mod.EventBusSubscriber(modid="etched_plus",value=Dist.CLIENT)
 public final class EtchPanel extends AbstractButton {
-    private static final ResourceLocation GUI=new ResourceLocation("etched_plus","textures/gui/etching.png");
+    static final ResourceLocation GUI=new ResourceLocation("etched_plus","textures/gui/etching.png");
     private static EtchPanel panel;
     private final EtchingScreen screen;
     private final EditBox field;
@@ -29,34 +30,22 @@ public final class EtchPanel extends AbstractButton {
     private Stage last=Stage.IDLE;
     private long changed;
 
-    /** Left of the GUI keeps clear of JEI's ingredient list; fall back to the right when the window is too narrow. */
-    static boolean leftSide(EtchingScreen s) { return s.getGuiLeft()>=80; }
-    private int statusWidth() {
-        return leftSide(screen)?Math.min(126,screen.getGuiLeft()-6):Math.max(64,Math.min(126,screen.width-getX()+20));
-    }
-    private int statusX() { return leftSide(screen)?screen.getGuiLeft()-4-statusWidth():getX()-22; }
-    /** Screen areas JEI must keep free (used by the JEI plugin). */
-    static java.util.List<net.minecraft.client.renderer.Rect2i> areas(EtchingScreen s) {
-        var out=new java.util.ArrayList<net.minecraft.client.renderer.Rect2i>();
-        for (var c:s.children()) {
-            if (c instanceof EtchPanel p) {
-                out.add(new net.minecraft.client.renderer.Rect2i(p.getX(),p.getY(),p.getWidth(),p.getHeight()));
-                out.add(new net.minecraft.client.renderer.Rect2i(p.statusX()-3,p.getY()+21,p.statusWidth()+6,82));
-            } else if (c instanceof UploadClient.UploadButton b)
-                out.add(new net.minecraft.client.renderer.Rect2i(b.getX(),b.getY(),b.getWidth(),b.getHeight()));
-        }
-        return out;
-    }
+    public interface ErrorSource { String etchedPlus$error(); }
+    private long pulse;
+    private String hint;
+
     static Component msg(String key,Object... args) { return Component.translatable("etched_plus.etch."+key,args); }
     private EtchPanel(EtchingScreen screen,EditBox field) {
-        super(leftSide(screen)?screen.getGuiLeft()-74:screen.getGuiLeft()+200,screen.getGuiTop()+24,48,18,msg("button"));
+        super(screen.getGuiLeft()+ETCH.x(),screen.getGuiTop()+ETCH.y(),ETCH.w(),ETCH.h(),msg("button"));
+        field.setWidth(URL.w());
+        field.setHighlightPos(field.getCursorPosition());
         this.screen=screen;
         this.field=field;
         active=false;
-        setTooltip(Tooltip.create(msg("need")));
         if (panel!=null && panel.screen.getMenu()==screen.getMenu()) {
             status=panel.status;
             last=panel.last;
+            changed=panel.changed;
             uploadFailure=panel.uploadFailure;
             failedAt=panel.failedAt;
         }
@@ -83,33 +72,76 @@ public final class EtchPanel extends AbstractButton {
         if (n!=-1) return n==100 || n==-2 ? Stage.VERIFYING : Stage.DOWNLOADING;
         if (!field.getValue().equals(failedAt)) uploadFailure=null;
         if (uploadFailure!=null) return Stage.FAILED;
-        if (status!=null && status.url().equals(field.getValue())) return status.stage();
-        return field.getValue().isBlank()?Stage.IDLE:Stage.RESOLVING;
+        if (status!=null && status.url().equals(field.getValue()) && status.stage()!=Stage.IDLE)
+            return status.stage();
+        if (field.getValue().isBlank()) return Stage.IDLE;
+        if (!nativeError().isBlank()) return Stage.FAILED;
+        var menu=screen.getMenu();
+        return menu.getSlot(0).hasItem() && menu.getSlot(1).hasItem()?Stage.RESOLVING:Stage.IDLE;
     }
-    private boolean canEtch() {
-        if (stage()!=Stage.READY || !Config.ETCH.get()) return false;
-        for (int i=0;i<=2;i++) if (!screen.getMenu().getSlot(i).hasItem()) return false;
-        return true;
+
+    private String nativeError() {
+        return ((ErrorSource)(Object)screen).etchedPlus$error();
     }
-    public void onPress() { if (canEtch()) EtchNet.submit(status); }
+
+    private String missing(Stage stage) {
+        var menu=screen.getMenu();
+        return reason(!field.getValue().isBlank(),menu.getSlot(0).hasItem(),menu.getSlot(1).hasItem(),
+                stage==Stage.READY,menu.getSlot(2).hasItem());
+    }
+
+    public void onPress() {
+        if (Config.ETCH.get() && missing(stage()).equals("button")) EtchNet.submit(status);
+    }
     protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+
     protected void renderWidget(GuiGraphics g,int mx,int my,float partial) {
         if (!Config.ETCH.get()) { active=false; return; }
-        boolean enabled=canEtch();
-        if (active!=enabled) {
-            active=enabled;
-            setTooltip(Tooltip.create(active?msg("button"):msg("need")));
-        }
-        int x=getX(),y=getY();
-        g.blit(GUI,x,y,0,!active?36:isHoveredOrFocused()?18:0,48,18,128,128);
-        g.drawCenteredString(Minecraft.getInstance().font,getMessage(),x+17+30/2,y+5,active?0xffffff:0xaaaaaa);
-        drawStatus(g,statusX(),y+21,mx,my);
-    }
-    private void drawStatus(GuiGraphics g,int x,int y,int mx,int my) {
-        var mc=Minecraft.getInstance();
-        var font=mc.font;
         var stage=stage();
         long now=Util.getMillis();
+        String next=missing(stage);
+        if (!next.equals(hint)) {
+            hint=next;
+            active=hint.equals("button");
+            if (active) pulse=now;
+            setTooltip(Tooltip.create(msg(hint)));
+        }
+        int x=getX(),y=getY();
+        int frame=!active?0:isHoveredOrFocused()?2:1;
+        g.blit(GUI,x,y,0,frame*18,54,18,128,128);
+        if (active && now-pulse<900) {
+            float alpha=(float)Math.sin(Math.PI*(now-pulse)/900);
+            com.mojang.blaze3d.systems.RenderSystem.enableBlend();
+            g.setColor(1,1,1,alpha);
+            g.blit(GUI,x,y,0,54,54,18,128,128);
+            g.setColor(1,1,1,1);
+            com.mojang.blaze3d.systems.RenderSystem.disableBlend();
+        }
+        text(g,getMessage().getString(),x+18,y+5,32,active?0xffffff:0xd0d0d0,true);
+        drawStatus(g,screen.getGuiLeft()+STRIP.x(),screen.getGuiTop()+STRIP.y(),mx,my,displayStage(stage,hint),now);
+    }
+
+    private static void text(GuiGraphics g,String line,int x,int y,int width,int color,boolean center) {
+        var font=Minecraft.getInstance().font;
+        int pixels=font.width(line);
+        float factor=scale(pixels,width);
+        g.pose().pushPose();
+        g.pose().translate(x+(center?(width-pixels*factor)/2:0),y+4*(1-factor),0);
+        g.pose().scale(factor,factor,1);
+        g.drawString(font,line,0,0,color,center);
+        g.pose().popPose();
+    }
+
+    private Component failure() {
+        if (uploadFailure!=null) return uploadFailure;
+        if (status!=null && status.stage()==Stage.FAILED && status.url().equals(field.getValue()))
+            return status.reason();
+        return Component.literal(nativeError());
+    }
+
+    private void drawStatus(GuiGraphics g,int x,int y,int mx,int my,Stage stage,long now) {
+        var mc=Minecraft.getInstance();
+        var font=mc.font;
         boolean failed=stage==Stage.FAILED,ready=stage==Stage.READY;
         boolean busy=!failed && !ready && stage!=Stage.IDLE;
         if (stage!=last) {
@@ -118,56 +150,36 @@ public final class EtchPanel extends AbstractButton {
             if (ready || failed) mc.getSoundManager().play(SimpleSoundInstance.forUI(
                     (ready?EtchAssets.READY:EtchAssets.FAIL).get(),ready?1.2f:.7f,.45f));
         }
-        if (failed && now-changed<300) x+=(int)(2.5*Math.sin((now-changed)*.09));
-        int w=statusWidth(),h=ready?73:failed?82:busy?38:26;
-        // Source is a subregion of a 128px sheet, so keep UV scale separate from slice dimensions.
-        for (int i=0;i<3;i++) for (int j=0;j<3;j++) {
-            g.blit(GUI,x+(i==0?0:i==1?4:w-4),y+(j==0?0:j==1?4:h-4),
-                    i==1?w-8:4,j==1?h-8:4,i==0?0:i==1?4:28,72+(j==0?0:j==1?4:28),
-                    i==1?24:4,j==1?24:4,128,128);
-        }
-        g.fill(x+4,y+4,x+w-4,y+h-4,0xe019171e);
-        if (busy) {
-            int f=(int)(now/105%8);
-            g.blit(GUI,x+5,y+5,48+16*(f%4),16*(f/4),16,16,128,128);
-        }
-        int icon=ready?0:failed?1:stage==Stage.QUEUED?2:stage==Stage.DOWNLOADING?3:-1;
-        if (icon>=0) g.blit(GUI,busy?x+w-15:x+7,busy?y+23:y+8,icon*9,56,9,9,128,128);
+        int shake=failed && now-changed<300?(int)(2.5*Math.sin((now-changed)*.09)):0;
+        int frame=busy?(int)(now/105%8):ready?8:failed?9:10;
+        g.blit(GUI,x+4+shake,y+2,(frame%8)*12,72+(frame/8)*12,12,12,128,128);
         int upload=UploadClient.uploadPercent();
         int value=upload>=0?upload:status==null?0:status.value();
-        var line=msg(stage==Stage.DOWNLOADING && upload>=0?"uploading":stage.name().toLowerCase(Locale.ROOT),value);
-        int left=x+(stage==Stage.IDLE?7:22);
-        float scale=Math.min(1f,(w-6f-(left-x))/Math.max(1,font.width(line)));
-        g.pose().pushPose();
-        g.pose().translate(left,y+9,0);
-        g.pose().scale(scale,scale,1);
-        g.drawString(font,line,0,0,failed?0xff7575:ready?0x8bf3b0:0xffe1af,false);
-        g.pose().popPose();
-        if (busy) {
-            g.blit(UploadClient.TEXTURE,x+8,y+25,20,0,40,5,64,64);
-            boolean fixed=stage==Stage.DOWNLOADING || stage==Stage.VERIFYING;
-            int width=stage==Stage.VERIFYING?40:fixed?value*40/100:10;
-            g.blit(UploadClient.TEXTURE,x+8+(fixed?0:(int)(15+15*Math.sin(now*.006))),y+25,20,5,width,5,64,64);
-        }
+        boolean transfer=stage==Stage.DOWNLOADING;
+        String key=transfer && upload>=0?"uploading":stage.name().toLowerCase(Locale.ROOT);
+        if (stage==Stage.IDLE && !field.getValue().isBlank()) key=hint;
+        String line=msg(key,value).getString();
         Component tip=null;
         if (ready) {
             int s=status.seconds();
-            var source=msg(status.source().name().toLowerCase(Locale.ROOT));
-            String[] rows={status.title(),status.artist(),s<0?"--:--":String.format(Locale.ROOT,"%d:%02d",s/60,s%60),source.getString()};
-            for (int i=0;i<rows.length;i++) {
-                String row=font.width(rows[i])>w-14 ? font.plainSubstrByWidth(rows[i],w-22)+"…":rows[i];
-                g.drawString(font,row,x+7,y+22+i*11,i==0?0xffffff:0xdfc6a2,false);
-            }
-            tip=Component.literal(String.join("\n",rows));
+            String source=msg(status.source().name().toLowerCase(Locale.ROOT)).getString();
+            String duration=s<0?"--:--":String.format(Locale.ROOT,"%d:%02d",s/60,s%60);
+            tip=Component.literal(String.join("\n",status.title(),status.artist(),duration,source));
+            line+=" "+status.title()+" - "+status.artist();
         } else if (failed) {
-            tip=uploadFailure!=null?uploadFailure:status.reason();
-            int row=0;
-            for (var part:font.split(tip,w-14)) {
-                if (row==5) break;
-                g.drawString(font,part,x+7,y+22+row++*10,0xff8787,false);
-            }
+            tip=failure();
+            if (!tip.getString().isBlank()) line=tip.getString();
         }
-        if (tip!=null && mx>=x && mx<x+w && my>=y && my<y+h)
-            screen.setTooltipForNextRenderPass(font.split(tip,Math.min(210,screen.width-30)));
+        line=line.replace('\n',' ').replace('\r',' ');
+        int width=64;
+        if ((failed || ready) && font.width(line)>width)
+            line=font.plainSubstrByWidth(line,width-font.width("…"))+"…";
+        text(g,line,x+18+shake,y+(transfer?3:4),width,failed?0xff9090:ready?0x9fffc5:0xffe1af,false);
+        if (transfer) {
+            g.fill(x+4,y+13,x+84,y+15,0xff2a231d);
+            g.fill(x+4,y+13,x+4+Math.max(0,Math.min(100,value))*80/100,y+15,0xffffbf61);
+        }
+        if (tip!=null && mx>=x && mx<x+STRIP.w() && my>=y && my<y+STRIP.h())
+            screen.setTooltipForNextRenderPass(font.split(tip,Math.min(220,screen.width-30)));
     }
 }

@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "etched_plus:item/clear_etched_music_disc",
+    "layer1": "etched:item/star_label_top",
+    "layer2": "etched:item/star_label_bottom"
+  },
+  "render_type": "minecraft:translucent"
+}

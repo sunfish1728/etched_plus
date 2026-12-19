@@ -1,0 +1,20 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "etched_plus:item/rough_vinyl_disc"
+  },
+  "overrides": [
+    {
+      "predicate": {
+        "etched_plus:vinyl_kind": 0.5
+      },
+      "model": "etched_plus:item/clear_rough_vinyl_disc"
+    },
+    {
+      "predicate": {
+        "etched_plus:vinyl_kind": 1
+      },
+      "model": "etched_plus:item/dyed_rough_vinyl_disc"
+    }
+  ]
+}

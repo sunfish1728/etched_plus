@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "etched_plus:item/vinyl_puck_tint",
+    "layer1": "etched_plus:item/hot_vinyl_puck_overlay"
+  }
+}

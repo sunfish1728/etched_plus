@@ -1,0 +1,11 @@
+{
+  "type": "etched_plus:smelting",
+  "ingredient": {
+    "item": "etched_plus:dyed_vinyl_pellets"
+  },
+  "result": {
+    "item": "etched_plus:hot_vinyl_puck"
+  },
+  "experience": 0.2,
+  "cookingtime": 200
+}

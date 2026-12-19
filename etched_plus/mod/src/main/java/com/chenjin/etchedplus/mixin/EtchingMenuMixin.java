@@ -21,9 +21,14 @@ import java.util.concurrent.CancellationException;
 abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSession.Access {
     protected EtchingMenuMixin(MenuType<?> type,int id) { super(type,id); }
 
+    @Inject(method="lambda$setupResultSlot$6",at=@At("RETURN"))
+    private void etchedPlus$vinyl(ItemStack disc,ItemStack label,net.minecraft.world.level.Level level,
+                                  CallbackInfoReturnable<ItemStack> result) {
+        VinylData.etch(disc,result.getReturnValue());
+    }
+
     @Shadow @Final private ContainerLevelAccess access;
-    @Shadow private int urlId;
-    @Shadow private int currentRequestId;
+    @Shadow private void setupResultSlot() { throw new AssertionError(); }
     @Shadow private CompletableFuture<?> currentRequest;
     @Shadow @Final private static Cache<String,CompletableFuture<TrackData[]>> DATA_CACHE;
     @Shadow private static void checkStatus(String input) throws IOException { throw new AssertionError(); }
@@ -40,7 +45,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     }
     @ModifyArg(method="<init>(ILnet/minecraft/world/entity/player/Inventory;Lnet/minecraft/world/inventory/ContainerLevelAccess;)V",at=@At(value="INVOKE",ordinal=2,
         target="Lgg/moonflower/etched/common/menu/EtchingMenu;m_38897_(Lnet/minecraft/world/inventory/Slot;)Lnet/minecraft/world/inventory/Slot;"),index=0)
-    private Slot etchedPlus$lock(Slot slot) { return EtchSession.preview(slot); }
+    private Slot etchedPlus$lock(Slot slot) { return EtchSession.preview(this,slot); }
 
     @Override public void clicked(int index,int button,ClickType action,Player who) {
         if (index!=2 || !Config.ETCH.get()) super.clicked(index,button,action,who);
@@ -53,12 +58,8 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     @Inject(method="setupResultSlot",at=@At("HEAD"))
     private void etchedPlus$reset(CallbackInfo ci) {
         if (!(player instanceof ServerPlayer) || !Config.ETCH.get()) return;
-        if (currentRequest!=null && !currentRequest.isDone() && currentRequestId==urlId) {
-            if (etchedPlus$active!=null && etchedPlus$active.matches(url)) return;
-            ++urlId; // also invalidate in-flight requests on material or pattern changes
-            OnlineSource.cancel(player);
-        }
-        etchedPlus$active=null;
+        // Leave Etched's in-flight guard intact, even while an input slot is empty.
+        if (etchedPlus$active!=null && !etchedPlus$active.lookup.onSetup(url)) etchedPlus$active=null;
     }
 
     // Resolve network data on Etched's executor. Replay it into Etched's original
@@ -66,11 +67,19 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     @Redirect(method="setupResultSlot",at=@At(value="INVOKE",
         target="Ljava/util/concurrent/CompletableFuture;supplyAsync(Ljava/util/function/Supplier;Ljava/util/concurrent/Executor;)Ljava/util/concurrent/CompletableFuture;"))
     private CompletableFuture<ItemStack> etchedPlus$start(Supplier<ItemStack> task,Executor executor) {
+        if (!Config.ETCH.get()) return CompletableFuture.supplyAsync(task,executor);
         var p=(ServerPlayer)player;
         String input=url;
-        var session=Config.ETCH.get() ? new EtchSession(p,(EtchingMenu)(Object)this,input) : null;
+        var session=new EtchSession(p,(EtchingMenu)(Object)this,input);
+        var previous=etchedPlus$active;
         etchedPlus$active=session;
-        if (session!=null) session.resolving();
+        if (previous!=null && previous.lookup.done()) {
+            var tracks=previous.lookup.data();
+            session.lookup.finish(tracks);
+            return CompletableFuture.completedFuture(tracks).thenApply(data->
+                    etchedPlus$produce(task,input,session,data,null,false));
+        }
+        session.resolving();
         var request=OnlineSource.begin(p,session);
         boolean source=SoundSourceManager.isValidUrl(input);
         boolean local=TrackData.isLocalSound(input);
@@ -88,25 +97,45 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
         },executor).handleAsync((tracks,error)->{
             if (!request.current() || p.hasDisconnected() || p.containerMenu!=this || !input.equals(url))
                 throw new CancellationException();
-            try {
-                etchedPlus$input=input;
-                if (session!=null) session.observe(tracks);
-                etchedPlus$resolved=error==null ? CompletableFuture.completedFuture(tracks==null ? null : tracks.clone())
-                        : CompletableFuture.failedFuture(error);
-                if (error!=null && !source)
-                    etchedPlus$statusError=error.getCause() instanceof IOException io ? io : new IOException(error);
-                var result=task.get();
-                if (session!=null) session.produced(result);
-                return result;
-            } catch (RuntimeException ex) {
-                if (session!=null) session.failure(ex);
-                throw ex;
-            } finally {
-                etchedPlus$input=null;
-                etchedPlus$resolved=null;
-                etchedPlus$statusError=null;
+            if (error==null) {
+                session.lookup.finish(tracks);
+                if (session.lookup.refreshResult() || !session.matches(input)) {
+                    // Etched captured the old stacks. Re-enter its material checks and
+                    // capture fresh stacks, replaying only the completed lookup.
+                    currentRequest=null;
+                    setupResultSlot();
+                    if (session.current()) session.waitingForMaterials();
+                    throw new CancellationException(); // discard only the stale supplier
+                }
             }
+            if (error!=null && !session.matches(input)) {
+                session.failure(error);
+                throw new CompletionException(error);
+            }
+            return etchedPlus$produce(task,input,session,tracks,error,source);
         },p.server);
+    }
+
+    @Unique private ItemStack etchedPlus$produce(Supplier<ItemStack> task,String input,EtchSession session,
+                                                  TrackData[] tracks,Throwable error,boolean source) {
+        try {
+            etchedPlus$input=input;
+            session.observe(tracks);
+            etchedPlus$resolved=error==null ? CompletableFuture.completedFuture(tracks==null ? null : tracks.clone())
+                    : CompletableFuture.failedFuture(error);
+            if (error!=null && !source)
+                etchedPlus$statusError=error.getCause() instanceof IOException io ? io : new IOException(error);
+            var result=task.get();
+            session.produced(result);
+            return result;
+        } catch (RuntimeException ex) {
+            session.failure(ex);
+            throw ex;
+        } finally {
+            etchedPlus$input=null;
+            etchedPlus$resolved=null;
+            etchedPlus$statusError=null;
+        }
     }
     @Inject(method="setupResultSlot",at=@At("RETURN"))
     private void etchedPlus$idle(CallbackInfo ci) {
@@ -114,15 +143,15 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
             (etchedPlus$active=new EtchSession(p,(EtchingMenu)(Object)this,url)).idle();
     }
 
-    // Both the URL check and the original result supplier now run on the server.
+    // Pin the URL only during server replay. Native async work reads Etched's live URL.
     @Redirect(method={"lambda$setupResultSlot$6","lambda$setupResultSlot$2"},at=@At(value="FIELD",
         target="Lgg/moonflower/etched/common/menu/EtchingMenu;url:Ljava/lang/String;",opcode=180))
     private String etchedPlus$url(EtchingMenu menu) {
-        return etchedPlus$input;
+        return etchedPlus$input==null ? url : etchedPlus$input;
     }
     @Inject(method="lambda$setupResultSlot$7",at=@At("RETURN"))
     private void etchedPlus$ready(int id,ItemStack result,CallbackInfo ci) {
-        if (etchedPlus$active!=null) etchedPlus$active.complete(url,result);
+        if (Config.ETCH.get() && etchedPlus$active!=null) etchedPlus$active.complete(url,result);
     }
     @Shadow @Final private Player player;
 
@@ -131,18 +160,22 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     @Inject(method="setUrl", at=@At(value="INVOKE",
             target="Lgg/moonflower/etched/common/menu/EtchingMenu;setupResultSlot()V"))
     private void etchedPlus$change(String next, org.spongepowered.asm.mixin.injection.callback.CallbackInfo ci) {
+        if (!Config.ETCH.get()) return;
+        etchedPlus$active=null;
         OnlineSource.cancel(player);
     }
 
     // Supply the completed lookup without doing a second cache or network request.
     @Redirect(method="lambda$setupResultSlot$6", at=@At(value="INVOKE",
             target="Lcom/google/common/cache/Cache;get(Ljava/lang/Object;Ljava/util/concurrent/Callable;)Ljava/lang/Object;"))
-    private Object etchedPlus$tracks(Cache<Object,Object> cache, Object key, Callable<Object> loader) {
+    private Object etchedPlus$tracks(Cache<Object,Object> cache, Object key, Callable<Object> loader) throws ExecutionException {
+        if (etchedPlus$resolved==null) return cache.get(key,loader);
         return etchedPlus$resolved;
     }
     @Redirect(method="lambda$setupResultSlot$6",at=@At(value="INVOKE",
             target="Lgg/moonflower/etched/common/menu/EtchingMenu;checkStatus(Ljava/lang/String;)V"))
     private void etchedPlus$status(String input) throws IOException {
-        if (etchedPlus$statusError!=null) throw etchedPlus$statusError;
+        if (etchedPlus$resolved==null) checkStatus(input);
+        else if (etchedPlus$statusError!=null) throw etchedPlus$statusError;
     }
 }

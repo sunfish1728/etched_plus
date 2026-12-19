@@ -1,0 +1,53 @@
+{
+  "parent": "minecraft:recipes/root",
+  "criteria": {
+    "etched_music_disc": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched:etched_music_disc"
+            ]
+          }
+        ]
+      }
+    },
+    "blank_music_disc": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched:blank_music_disc"
+            ]
+          }
+        ]
+      }
+    },
+    "rough_vinyl_disc": {
+      "trigger": "minecraft:inventory_changed",
+      "conditions": {
+        "items": [
+          {
+            "items": [
+              "etched_plus:rough_vinyl_disc"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "requirements": [
+    [
+      "etched_music_disc",
+      "blank_music_disc",
+      "rough_vinyl_disc"
+    ]
+  ],
+  "rewards": {
+    "recipes": [
+      "etched_plus:recycle"
+    ]
+  }
+}

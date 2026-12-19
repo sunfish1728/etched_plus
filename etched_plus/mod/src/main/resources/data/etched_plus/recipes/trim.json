@@ -1,0 +1,20 @@
+{
+  "type": "etched_plus:trim",
+  "category": "misc",
+  "ingredients": [
+    {
+      "item": "etched_plus:rough_vinyl_disc"
+    },
+    [
+      {
+        "item": "minecraft:shears"
+      },
+      {
+        "tag": "forge:shears"
+      }
+    ]
+  ],
+  "result": {
+    "item": "etched:blank_music_disc"
+  }
+}
