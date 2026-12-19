@@ -1,4 +1,6 @@
 {
+  "etched_plus.configuration.dynamicLights": "Dynamic lights",
+  "etched_plus.configuration.fancyParticles": "Enhanced steam",
   "etched_plus.upload.title": "Upload audio",
   "etched_plus.upload.cancel": "Cancel upload",
   "etched_plus.upload.disabled": "Uploads unavailable",

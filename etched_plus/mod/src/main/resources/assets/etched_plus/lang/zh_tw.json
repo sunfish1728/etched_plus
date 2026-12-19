@@ -1,4 +1,6 @@
 {
+  "etched_plus.configuration.dynamicLights": "動態光源",
+  "etched_plus.configuration.fancyParticles": "蒸氣特效",
   "etched_plus.upload.title": "上傳音訊",
   "etched_plus.upload.cancel": "取消上傳",
   "etched_plus.upload.disabled": "目前無法上傳",

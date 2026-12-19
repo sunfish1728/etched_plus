@@ -1,6 +1,6 @@
 # Etched Plus（唱片模組：附屬）
 
-版本：0.8.1
+版本：0.9.1
 
 Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 附屬模組。
 
@@ -12,6 +12,7 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 - **黑膠壓片**：黑膠粒（煤／木炭＋黑染料＋史萊姆球）→ 熔爐 → 熱黑膠餅（會冷卻，冷了回爐）→ **唱片壓片機**（世界內右鍵，連按壓桿）→ 毛邊唱片 → 剪刀修邊 → Etched 空白唱片。高爐可把唱片熔回熱餅。
 - **彩膠與透明膠**：樹脂膠粒（史萊姆球＋蜜脾）壓出半透明唱片；樹脂膠粒加染料成彩膠粒（混色方式同原版皮革）。顏色一路保留到蝕刻後的唱片。黑膠（碳黑）熱餅冷卻 90 秒，彩膠／透明膠 60 秒。
 - **紋路與壓紋模板**：壓片機放好熱餅、壓桿壓下前可加料做紋路（加熱餅＝大理石紋、加膠粒＝潑濺點、加染料＝漩渦），預設最多 3 層。5 種壓紋模板（半半、同心圓、放射、漸層、星點）裝在壓片機上不消耗，可向吟遊詩人買、在寶箱找到，或用鐵錠＋樹脂膠粒複製。高爐回收時依面積混成平均色。
+- **沉浸顯示相容（皆為選配）**：裝了 Sodium Dynamic Lights 時，手持或掉落的熱黑膠餅會發光並隨冷卻變暗，壓片瞬間閃光；Oculus 光影包開啟 labPBR 時，黑膠有光澤、熱餅裂紋自發光；裝了 Subtle Effects 時，熱餅與壓片會冒蒸氣。玩家端設定 `[compat]` 可分別關閉。
 - **JEI**：所有配方可查，另有「唱片壓製」「唱片蝕刻」分類。
 
 ## 安裝
@@ -33,12 +34,13 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 需要 JDK 17。另外要自行把下列 jar 放進 `etched_plus/mod/libs/`（不隨原始碼散布）：
 - `etched-3.0.4.jar`（Etched 本體）
 - `jei-api-15.75.0.244.jar`（只取 JEI 15.75.0.244 jar 中的 `mezz/jei/api/` 類別，編譯用）
+- `sodiumdynamiclights-api-1.0.10.jar`（只取 Sodium Dynamic Lights 1.0.10 的 ItemLightSource、ItemLightSources、DynamicLightHandler、DynamicLightHandlers 類別，編譯用）
 
 ```powershell
 etched_plus\mod\build-jar.bat
 ```
 
-成品在 `etched_plus/dist/etched_plus-0.8.1.jar`。
+成品在 `etched_plus/dist/etched_plus-0.9.1.jar`。
 
 ## 授權
 GNU GPL v3.0（與 Etched 相同），見 `LICENSE`。內含的第三方函式庫見 `THIRD_PARTY_NOTICES.md`。

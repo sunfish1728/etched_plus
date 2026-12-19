@@ -35,6 +35,11 @@ public final class VinylModels {
 
     @SubscribeEvent public static void setup(FMLClientSetupEvent event) {
         event.enqueueWork(()->{
+            var mods=net.minecraftforge.fml.ModList.get();
+            if (mods.isLoaded("sodiumdynamiclights"))
+                com.chenjin.etchedplus.compat.PuckLights.register();
+            if (mods.isLoaded("subtle_effects"))
+                RecordPress.steamTicker=com.chenjin.etchedplus.compat.PuckSteam.register();
             for (var item:List.of(HOT,COLD,ROUGH))
                 ItemProperties.register(item.get(),KIND,(stack,level,entity,seed)->
                     switch (VinylData.read(stack.getTag()).kind()) {

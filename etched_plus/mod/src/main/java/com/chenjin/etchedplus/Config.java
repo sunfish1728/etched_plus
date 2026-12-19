@@ -9,7 +9,7 @@ public final class Config {
     public static final long MB = 1024L * 1024;
 
     static final ForgeConfigSpec.BooleanValue ENABLED;
-    public static final ForgeConfigSpec.BooleanValue TOASTS;
+    public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES;
     static final ForgeConfigSpec.IntValue MAX_FILE, LEVEL, QUOTA, COOLDOWN, CONCURRENT;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> FORMATS;
 
@@ -96,6 +96,10 @@ public final class Config {
         PREVIEW = b.define("previewAudio",true);
         VOLUME = b.defineInRange("previewVolume",0.35,0.0,1.0);
         PARTICLES = b.define("particles",true);
+        b.pop();
+        b.push("compat");
+        DYNAMIC_LIGHTS = b.define("dynamicLights",true);
+        FANCY_PARTICLES = b.define("fancyParticles",true);
         b.pop();
         CLIENT = b.build();
     }

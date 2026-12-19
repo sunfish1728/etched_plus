@@ -36,6 +36,9 @@ public final class PressRules {
     }
     static boolean expired(CompoundTag tag,long now,int seconds) { return left(tag,now,seconds)==0; }
     static int seconds(int ticks) { return (ticks+19)/20; }
+    static int light(int ticks,int seconds) {
+        return (int)Math.ceil(9.0*ticks/duration(seconds));
+    }
     static int width(int ticks, int seconds) { return (int)Math.ceil(13.0*ticks/duration(seconds)); }
     static int color(int ticks, int seconds) {
         float t = (float)ticks/duration(seconds);

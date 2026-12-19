@@ -81,6 +81,10 @@ public final class HotPuck extends Item {
         var data=VinylData.read(stack.getTag());
         return Config.SERVER.isLoaded()?data.seconds(Config.BLACK_COOL.get(),Config.COOL.get()):data.seconds(90,60);
     }
+    public static int light(ItemStack stack,long now) {
+        int seconds=limit(stack);
+        return PressRules.light(PressRules.left(stack.getTag(),now,seconds),seconds);
+    }
     private int ticks(ItemStack stack) { return PressRules.left(stack.getTag(),clock.getAsLong(),limit(stack)); }
     @Override public boolean isBarVisible(ItemStack stack) { return true; }
     @Override public int getBarWidth(ItemStack stack) { return PressRules.width(ticks(stack),limit(stack)); }

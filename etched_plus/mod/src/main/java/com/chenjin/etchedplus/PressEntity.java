@@ -70,6 +70,9 @@ public final class PressEntity extends BlockEntity {
         setChanged();
         level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
     }
+    public long pressingAge() {
+        return state==State.PRESSING && level!=null ? level.getGameTime()-started : -1;
+    }
     public ItemStack display() { return content; }
     ItemStack template() { return template; }
     VinylData painted() {
