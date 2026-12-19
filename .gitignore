@@ -1,0 +1,26 @@
+# 本機工作紀錄與規則（不上傳）
+CLAUDE.md
+**/CLAUDE.md
+docs/prompts/
+docs/reports/
+
+# 研究用的其他模組 jar（不重新散布）
+research/
+etched_plus/mod/libs/*.jar
+
+# Gradle 快取、建置產物
+.gradle-home/
+etched_plus/mod/.gradle/
+etched_plus/mod/build/
+etched_plus/mod/run/
+etched_plus/mod/logs/
+etched_plus/dist/
+
+# 編輯器與系統
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db

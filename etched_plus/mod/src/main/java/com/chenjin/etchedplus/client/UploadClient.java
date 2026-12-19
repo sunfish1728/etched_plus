@@ -1,0 +1,240 @@
+package com.chenjin.etchedplus.client;
+
+import com.chenjin.etchedplus.*;
+import com.chenjin.etchedplus.UploadNetwork.*;
+import com.chenjin.etchedplus.audio.AudioFormatSniffer;
+import gg.moonflower.etched.client.screen.EtchingScreen;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.*;
+import net.minecraft.client.gui.components.toasts.SystemToast;
+import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.network.Connection;
+import net.minecraft.network.chat.*;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.*;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import org.lwjgl.system.MemoryStack;
+import org.lwjgl.util.tinyfd.TinyFileDialogs;
+
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+@Mod.EventBusSubscriber(modid="etched_plus", value=Dist.CLIENT)
+public final class UploadClient {
+    static final ResourceLocation TEXTURE = new ResourceLocation("etched_plus","textures/gui/upload.png");
+    private static final ExecutorService WORK = Executors.newSingleThreadExecutor(r -> {
+        var t = new Thread(r,"Etched Plus upload");
+        t.setDaemon(true);
+        return t;
+    });
+    private static Connection connection;
+    private static Limits limits;
+    private static volatile UploadClient current;
+    private static long serial;
+
+    private final Connection target = connection;
+    private final long id = ++serial;
+    private final Limits policy = limits;
+    private final BlockingQueue<Reply> replies = new ArrayBlockingQueue<>(16);
+    private volatile int percent;
+    private volatile boolean started;
+
+    private static MutableComponent msg(String key, Object... args) {
+        return Component.translatable("etched_plus.upload."+key,args);
+    }
+
+    @SubscribeEvent public static void login(ClientPlayerNetworkEvent.LoggingIn e) {
+        connection = e.getConnection();
+        UploadNetwork.receiver = (c,p) -> {
+            if (connection != c) return;
+            if (p instanceof Limits l) limits = l;
+            if (p instanceof Reply r && current != null && r.id() == current.id) current.replies.offer(r);
+        };
+    }
+
+    @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) {
+        if (current != null) current.cancel();
+        connection = null;
+        limits = null;
+    }
+
+    static EditBox field(EtchingScreen screen) {
+        for (var child : screen.children())
+            if (child instanceof EditBox box && box.getX() == screen.getGuiLeft()+11
+                    && box.getY() == screen.getGuiTop()+25) return box;
+        return null;
+    }
+
+    @SubscribeEvent public static void init(ScreenEvent.Init.Post e) {
+        if (e.getScreen() instanceof EtchingScreen screen && field(screen) != null)
+            e.addListener(new UploadButton(EtchPanel.leftSide(screen)?screen.getGuiLeft()-24:screen.getGuiLeft()+178, screen.getGuiTop()+24));
+    }
+
+    @SubscribeEvent public static void closing(ScreenEvent.Closing e) {
+        if (e.getScreen() instanceof EtchingScreen && current != null)
+            toast(msg("continuing",current.percent));
+    }
+
+    private static void toast(Component message) {
+        if (Config.TOASTS.get()) SystemToast.add(Minecraft.getInstance().getToasts(),
+                SystemToast.SystemToastIds.PERIODIC_NOTIFICATION, msg("title"), message);
+    }
+
+    static class UploadButton extends AbstractButton {
+        private Limits last;
+        private boolean busy;
+        UploadButton(int x,int y) {
+            super(x,y,20,18,msg("title"));
+            refresh();
+        }
+        private void refresh() {
+            busy = current != null;
+            last = limits;
+            active = busy || last != null && last.enabled() && !last.formats().isEmpty();
+            setMessage(msg(busy ? "cancel" : "title"));
+            var tip = msg(busy ? "cancel" : active ? "title" : "disabled");
+            if (last != null) tip.append("\n").append(msg("limits", String.join(", ",last.formats()),last.max()/Config.MB));
+            setTooltip(Tooltip.create(tip));
+        }
+        @Override public void onPress() {
+            if (current != null) current.cancel();
+            else if (limits != null && limits.enabled()) {
+                EtchPanel.upload(null);
+                current = new UploadClient();
+                WORK.execute(current::run);
+            }
+        }
+        @Override protected void renderWidget(GuiGraphics g,int mx,int my,float tick) {
+            if (last != limits || busy != (current != null)) refresh();
+            int x = getX(), y = getY();
+            g.blit(TEXTURE,x,y,0,!active ? 36 : isHoveredOrFocused() ? 18 : 0,20,18,64,64);
+            if (current != null && !Config.ETCH.get()) {
+                int pct = current.percent;
+                g.blit(TEXTURE,x,y+21,20,0,40,5,64,64);
+                g.blit(TEXTURE,x,y+21,20,5,pct*40/100,5,64,64);
+                g.drawCenteredString(Minecraft.getInstance().font,pct+"%",x+20,y+29,0xffffff);
+            }
+        }
+        @Override protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+    }
+
+    private String choose() throws Exception {
+        var formats = policy.formats().stream().filter(f -> f.matches("[a-z0-9]{1,10}")).toList();
+        if (formats.isEmpty()) throw new IOException();
+        if (net.minecraft.Util.getPlatform() == net.minecraft.Util.OS.OSX) {
+            // Run the native chooser on a separate process's main thread, never on the render thread.
+            var args = new ArrayList<>(List.of("/usr/bin/osascript","-e","on run extensionsList",
+                    "-e","return POSIX path of (choose file of type extensionsList)","-e","end run","--"));
+            args.addAll(formats);
+            Process process = new ProcessBuilder(args).start();
+            String path = new String(process.getInputStream().readAllBytes(),StandardCharsets.UTF_8).stripTrailing();
+            if (process.waitFor() != 0) {
+                if (new String(process.getErrorStream().readAllBytes(),StandardCharsets.UTF_8).contains("-128")) return null;
+                throw new IOException();
+            }
+            return path;
+        }
+        try (var stack = MemoryStack.stackPush()) {
+            var filters = stack.mallocPointer(formats.size());
+            for (var f : formats) filters.put(stack.UTF8("*."+f));
+            filters.flip();
+            return TinyFileDialogs.tinyfd_openFileDialog("Etched Plus", "", filters,"Audio",false);
+        }
+    }
+
+    static int uploadPercent() {
+        var upload=current;
+        return upload==null ? -1 : !upload.started ? -2 : upload.verifying ? 100 : upload.percent;
+    }
+    private volatile boolean verifying;
+
+    private void cancel() {
+        current = null;
+        if (started) Network.upload(target,new Cancel(id));
+        replies.offer(new Reply(id,-1,"Cancelled"));
+    }
+
+    private void run() {
+        try {
+            String selected = choose();
+            if (selected == null || current != this) { finish(null,null); return; }
+            Path file = Path.of(selected);
+            String name = file.getFileName().toString();
+            int dot = name.lastIndexOf('.');
+            if (name.length()>255 || dot<=0 || !policy.formats().contains(name.substring(dot+1).toLowerCase(Locale.ROOT))) {
+                finish(msg("extension"),null); return;
+            }
+            long size = Files.size(file);
+            if (!Files.isRegularFile(file) || size<=0 || size>policy.max() || size>AudioFiles.MAX) {
+                finish(msg("size",policy.max()/Config.MB),null); return;
+            }
+            var sniff = AudioFormatSniffer.sniff(file);
+            if (!sniff.supported() || !policy.formats().contains(sniff.format().extension)) {
+                finish(msg("format",sniff.supported() ? sniff.format().extension : sniff.reason()),null); return;
+            }
+            String hash = AudioFiles.copyAndHash(file,OutputStream.nullOutputStream(),policy.max());
+            Minecraft.getInstance().execute(() -> {
+                if (current != this) return;
+                started = true;
+                Network.upload(target,new Begin(id,name,size,hash));
+            });
+            try (var input = Files.newInputStream(file)) {
+                long sent = 0;
+                while (current == this) {
+                    Reply r = replies.poll(70,TimeUnit.SECONDS);
+                    if (current != this) return;
+                    if (r == null) { finish(msg("timeout"),null); return; }
+                    if (r.offset()<0) { finish(msg("failed",r.message()),null); return; }
+                    if (!r.message().isEmpty()) {
+                        if (!new PlusSource().isValidUrl(r.message())) throw new IOException();
+                        finish(msg("done"),r.message());
+                        return;
+                    }
+                    if (r.offset()>sent) throw new IOException();
+                    percent = (int)(100*r.offset()/size);
+                    // At most eight packets outstanding. Pace even loopback connections.
+                    while (sent<size && sent-r.offset()<8L*Network.UPLOAD_BYTES && current==this) {
+                        int n = (int)Math.min(Network.UPLOAD_BYTES,size-sent);
+                        byte[] bytes = input.readNBytes(n);
+                        if (bytes.length!=n) throw new EOFException();
+                        Network.upload(target,new Part(new AudioChunk(id,hash,size,sent,bytes)));
+                        sent += n;
+                        verifying = sent==size;
+                        Thread.sleep(10);
+                    }
+                }
+            }
+        } catch (Exception | LinkageError ex) {
+            com.mojang.logging.LogUtils.getLogger().warn("File selection or upload failed",ex);
+            finish(msg("io"),null);
+        }
+    }
+
+    private void finish(Component message,String url) {
+        Minecraft mc = Minecraft.getInstance();
+        mc.execute(() -> {
+            if (current != this) return;
+            if (url == null) cancel();
+            else current = null;
+            EtchPanel.upload(url==null ? message : null);
+            if (message == null) return;
+            toast(message);
+            if (url != null && mc.screen instanceof EtchingScreen screen && field(screen) != null) {
+                field(screen).setValue(url);
+            } else if (url != null) {
+                mc.gui.getChat().addMessage(msg("copy").append(" ").append(Component.literal(url)
+                        .withStyle(s -> s.withUnderlined(true).withColor(0x65caff)
+                                .withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD,url)))));
+            } else {
+                mc.gui.getChat().addMessage(message);
+                mc.gui.setOverlayMessage(message,false);
+            }
+        });
+    }
+}

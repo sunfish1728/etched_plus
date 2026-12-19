@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8.5",
+  "package": "com.chenjin.etchedplus.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "etched_plus.refmap.json",
+  "mixins": ["EtchingMenuMixin", "EtchingResultMixin", "HopperMixin"],
+  "client": ["OnlineAudioMixin"],
+  "injectors": { "defaultRequire": 1 }
+}

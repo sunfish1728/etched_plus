@@ -1,0 +1,14 @@
+Etched Plus 0.2.0 - bundled Java decoders
+Both libraries are compiled from source with their packages relocated under
+com.chenjin.etchedplus.shadow. Only the decoder entry points and their javac
+dependencies are included.
+
+JAAD 0.9.4 (com.tianscar.javasound:jaad:0.9.4), Apache License 2.0
+https://repo.maven.apache.org/maven2/com/tianscar/javasound/jaad/0.9.4/
+Upstream sources SHA-256 edde955a8958744038145b2edee4fbc0e63eb1e24afc7f57175a98048752107f
+Original package net.sourceforge.jaad. See jaad.txt.
+
+Concentus Java 1.0-SNAPSHOT, BSD 3-Clause
+https://github.com/lostromb/concentus/tree/9edc8dcd3ae9f3fa4793c03ff3caeaec1add42c5/Java/Concentus
+Original package org.concentus. See concentus.txt for copyright and terms.
+No native binaries are included.

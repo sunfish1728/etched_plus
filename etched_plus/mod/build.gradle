@@ -1,0 +1,206 @@
+plugins {
+    id 'eclipse'
+    id 'idea'
+    id 'java'
+    id 'maven-publish'
+    id 'net.minecraftforge.gradle' version '[7.0,8)'
+    id 'net.minecraftforge.renamer' version '1.1.8+'
+}
+
+version = mod_version
+group = mod_group_id
+base.archivesName = mod_id
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+println "Java: ${providers.systemProperty('java.version').get()}, " +
+        "JVM: ${providers.systemProperty('java.vm.version').get()} (${providers.systemProperty('java.vendor').get()}), " +
+        "Arch: ${providers.systemProperty('os.arch').get()}"
+
+minecraft {
+    mappings channel: mapping_channel, version: mapping_version
+
+    runs {
+        configureEach {
+            workingDir.convention layout.projectDirectory.dir('run')
+        }
+
+        register('client') {
+            systemProperty 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        register('server') {
+            systemProperty 'forge.enabledGameTestNamespaces', mod_id
+            args '--nogui'
+        }
+
+        register('gameTestServer') {
+            systemProperty 'forge.enabledGameTestNamespaces', mod_id
+        }
+
+        register('data') {
+            workingDir = layout.projectDirectory.dir('run-data')
+            args '--mod', mod_id, '--all', '--output', layout.projectDirectory.dir('src/generated/resources'), '--existing', layout.projectDirectory.dir('src/main/resources')
+        }
+    }
+}
+
+repositories {
+    flatDir { dirs 'libs' }
+    minecraft.mavenizer(it)
+    maven fg.forgeMaven
+    maven fg.minecraftLibsMaven
+}
+
+dependencies {
+    implementation minecraft.dependency("net.minecraftforge:forge:${minecraft_version}-${forge_version}")
+
+    // Share one rename task so both configurations use the same output safely.
+    def etched = renamer.dependency('localmods:etched:3.0.4')
+    compileOnly etched
+    compileOnly files('libs/jei-api-15.75.0.244.jar')
+    runtimeOnly etched
+}
+
+tasks.named('processResources', ProcessResources) {
+    def replaceProperties = [
+            minecraft_version: minecraft_version,
+            minecraft_version_range: minecraft_version_range,
+            forge_version: forge_version,
+            forge_version_range: forge_version_range,
+            loader_version_range: loader_version_range,
+            mod_id: mod_id,
+            mod_name: mod_name,
+            mod_license: mod_license,
+            mod_version: mod_version,
+            mod_authors: mod_authors,
+            mod_description: mod_description
+    ]
+    inputs.properties(replaceProperties)
+
+    filesMatching(['META-INF/mods.toml', 'pack.mcmeta']) {
+        expand replaceProperties
+    }
+}
+
+tasks.named('jar', Jar) {
+    manifest {
+        attributes([
+                'MixinConfigs': 'etched_plus.mixins.json',
+                'Specification-Title'     : mod_id,
+                'Specification-Vendor'    : mod_authors,
+                'Specification-Version'   : '1',
+                'Implementation-Title'    : project.name,
+                'Implementation-Version'  : project.jar.archiveVersion,
+                'Implementation-Vendor'   : mod_authors
+        ])
+    }
+    archiveClassifier = 'unobfuscated'
+}
+
+renamer.mappings.from minecraft.dependency.toSrgFile
+
+renamer.classes(tasks.named('jar', Jar)) {
+    archiveClassifier = ''
+}
+
+publishing {
+    repositories {
+        maven { url = layout.projectDirectory.dir('repo').asFile.toURI() }
+    }
+
+    publications.register('mavenJava', MavenPublication) {
+        from components.java
+        artifact renameJar
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+idea.module { downloadJavadoc = downloadSources = true }
+
+// Standalone checks use only the existing compile classpath and never start Minecraft.
+sourceSets {
+    smoke {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath = output + compileClasspath
+    }
+}
+tasks.register('phaseOneCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseOneCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseOneCheck' }
+
+
+// Relocate sources before compiling. javac follows only decoder dependencies.
+def shadowSrc = layout.buildDirectory.dir('codecSources')
+def shadowOut = layout.buildDirectory.dir('codecClasses')
+def unpackCodecs = tasks.register('unpackCodecs', Sync) {
+    into shadowSrc
+    filteringCharset = 'UTF-8'
+    from zipTree('libs/opus-sources.zip'), zipTree('libs/jaad-0.9.4-sources.zip')
+    eachFile { f ->
+        f.path = f.path.replace('org/concentus/', 'com/chenjin/etchedplus/shadow/concentus/')
+                       .replace('net/sourceforge/jaad/', 'com/chenjin/etchedplus/shadow/jaad/')
+    }
+    filter { String line ->
+        line.replace('org.concentus', 'com.chenjin.etchedplus.shadow.concentus')
+            .replace('net.sourceforge.jaad', 'com.chenjin.etchedplus.shadow.jaad')
+    }
+}
+def codecs = tasks.register('compileCodecs', JavaCompile) {
+    dependsOn unpackCodecs
+    source fileTree(shadowSrc) {
+        include '**/OpusMSDecoder.java', '**/BoxedValue.java', '**/jaad/aac/Decoder.java'
+    }
+    destinationDirectory = shadowOut
+    options.sourcepath = files(shadowSrc)
+    options.debug = false
+    options.compilerArgs.addAll(['-implicit:class', '-proc:none'])
+    classpath = files()
+}
+def codecJar = tasks.register('codecJar', Jar) {
+    archiveFileName = 'codecs.jar'
+    destinationDirectory = layout.buildDirectory.dir('codecLib')
+    dependsOn codecs
+    from(shadowOut) { include '**/*.class' }
+}
+dependencies { implementation files(codecJar) }
+tasks.named('jar') {
+    dependsOn codecs
+    from(shadowOut) { include '**/*.class' }
+}
+
+tasks.register('phaseTwoCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseTwoCheck'
+    enableAssertions = true
+    maxHeapSize = '48m'
+}
+tasks.register('transformCheck', JavaExec) {
+    dependsOn 'renameJar'
+    classpath = files(sourceSets.smoke.output, tasks.named('renameJar'), 'libs/etched-3.0.4.jar',
+                      sourceSets.main.compileClasspath)
+    mainClass = 'check.TransformCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseTwoCheck', 'transformCheck' }
+tasks.register('phaseThreeCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseThreeCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseThreeCheck' }
+
+['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck'].each { taskName, checkClass ->
+    tasks.register(taskName, JavaExec) {
+        classpath = sourceSets.smoke.runtimeClasspath
+        mainClass = "com.chenjin.etchedplus.${checkClass}"
+        enableAssertions = true
+    }
+}
+tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck' }

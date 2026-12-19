@@ -1,0 +1,24 @@
+{
+  "duration": 8.0,
+  "disc_diameter_px": 10,
+  "tracks": {
+    "disc_drop_px": [[0.0, 7.0, "linear"], [0.3, 7.0, "linear"], [0.62, 0.0, "in"], [0.72, 0.7, "out"], [0.81, 0.0, "in"], [0.87, 0.18, "out"], [0.93, 0.0, "in"], [7.6, 0.0, "linear"], [7.72, 2.5, "out"], [8.0, 6.0, "out"]],
+    "disc_rpm": [[0.0, 0.0, "linear"], [1.0, 0.0, "linear"], [1.8, 18.0, "in"], [2.8, 45.0, "out"], [6.9, 45.0, "linear"], [7.5, 0.0, "out"]],
+    "arm_yaw_deg": [[0.0, 0.0, "linear"], [0.1, 0.0, "linear"], [0.42, -45.7, "inout"], [0.66, -45.7, "linear"], [0.9, -32.9, "inout"], [1.483, -31.07, "linear"], [1.967, -29.27, "linear"], [2.45, -27.48, "linear"], [2.933, -25.68, "linear"], [3.417, -23.89, "linear"], [3.9, -22.1, "linear"], [4.383, -20.31, "linear"], [4.867, -18.52, "linear"], [5.35, -16.72, "linear"], [5.833, -14.91, "linear"], [6.317, -13.09, "linear"], [6.8, -11.24, "linear"], [7.05, -11.2, "linear"], [7.45, -45.7, "inout"], [7.65, -45.7, "linear"], [7.95, 0.0, "inout"]],
+    "arm_lift_deg": [[0.0, 0.0, "linear"], [0.15, 16.0, "out"], [0.86, 16.0, "linear"], [1.0, 0.0, "in"], [7.0, 0.0, "linear"], [7.22, 16.0, "out"], [7.8, 16.0, "linear"], [8.0, 0.0, "in"]],
+    "groove_progress": [[0.0, 0.0, "linear"], [1.0, 0.0, "linear"], [6.8, 1.0, "linear"]],
+    "glow": [[0.0, 0.0, "linear"], [1.0, 0.0, "linear"], [1.3, 1.0, "out"], [1.85, 0.7, "inout"], [2.4, 1.0, "inout"], [2.95, 0.7, "inout"], [3.5, 1.0, "inout"], [4.05, 0.7, "inout"], [4.6, 1.0, "inout"], [5.15, 0.7, "inout"], [5.7, 1.0, "inout"], [6.25, 0.7, "inout"], [6.8, 1.0, "inout"], [7.0, 0.75, "inout"], [7.45, 0.35, "out"], [7.6, 1.0, "out"], [8.0, 0.0, "in"]],
+    "label_alpha": [[0.0, 0.0, "linear"], [5.8, 0.0, "linear"], [6.4, 1.0, "inout"]]
+  },
+  "events": [
+    {"t": 0.0, "sound": "etched_plus:etching.start", "volume": 1.0, "pitch": 1.0},
+    {"t": 0.62, "sound": "etched_plus:etching.start", "volume": 0.45, "pitch": 1.6},
+    {"t": 1.0, "until": 1.2, "particles": "etch_spark", "rate_per_s": 40},
+    {"t": 1.2, "until": 6.8, "particles": "etch_spark", "rate_per_s": 7},
+    {"t": 1.0, "until": 6.8, "loop_sound": "etched_plus:etching.scratch", "volume": 0.6},
+    {"t": 1.0, "until": 7.0, "preview_audio": true},
+    {"t": 5.9, "sound": "etched_plus:etching.label", "volume": 0.9, "pitch": 1.0},
+    {"t": 7.9, "sound": "etched_plus:etching.pop", "volume": 1.0, "pitch": 1.0},
+    {"t": 7.9, "pop": true}
+  ]
+}

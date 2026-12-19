@@ -1,0 +1,70 @@
+package com.chenjin.etchedplus;
+
+import gg.moonflower.etched.api.sound.download.SoundSourceManager;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraftforge.common.MinecraftForge;
+import net.minecraftforge.event.RegisterCommandsEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraftforge.event.server.ServerStartingEvent;
+import net.minecraftforge.event.server.ServerStoppingEvent;
+import net.minecraftforge.fml.ModLoadingContext;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
+
+@Mod("etched_plus")
+public final class EtchedPlus {
+    static volatile AudioStore store;
+
+    public EtchedPlus() {
+        var bus = FMLJavaModLoadingContext.get().getModEventBus();
+        EtchAssets.register(bus);
+        var mods = ModLoadingContext.get();
+        mods.registerConfig(ModConfig.Type.SERVER, Config.SERVER);
+        mods.registerConfig(ModConfig.Type.CLIENT, Config.CLIENT);
+        bus.addListener(this::setup);
+        var events = MinecraftForge.EVENT_BUS;
+        events.addListener((ServerStartingEvent e) -> {
+            var root = e.getServer().getWorldPath(LevelResource.ROOT).resolve("etched_plus");
+            store = new AudioStore(root.resolve("audio"));
+            OnlineSource.start(store,root.resolve("tmp"));
+            UploadNetwork.start(store, root.resolve("tmp"));
+        });
+        events.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Close e) -> {
+            if (e.getContainer() instanceof gg.moonflower.etched.common.menu.EtchingMenu)
+                OnlineSource.cancel(e.getEntity());
+        });
+        events.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player) UploadNetwork.login(player);
+        });
+        events.addListener((net.minecraftforge.event.TickEvent.ServerTickEvent e) -> {
+            if (e.phase == net.minecraftforge.event.TickEvent.Phase.END) UploadNetwork.tick(e.getServer());
+        });
+        events.addListener((ServerStoppingEvent e) -> {
+            OnlineSource.stop();
+            var previous = store;
+            store = null;
+            Network.stop();
+            UploadNetwork.stop();
+            if (previous!=null) previous.stop();
+        });
+        events.addListener((RegisterCommandsEvent e) -> DiscCommands.register(e.getDispatcher()));
+        events.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> {
+            if (e.getEntity() instanceof ServerPlayer player) {
+                OnlineSource.cancel(player);
+                Network.logout(player.connection.connection);
+                UploadNetwork.logout(player.connection.connection);
+            }
+        });
+    }
+
+    private void setup(FMLCommonSetupEvent event) {
+        event.enqueueWork(() -> {
+            Network.register();
+            SoundSourceManager.registerSource(new PlusSource());
+            SoundSourceManager.registerSource(OnlineSource.INSTANCE);
+        });
+    }
+}

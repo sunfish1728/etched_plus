@@ -1,0 +1,7 @@
+pivot P=(3.00,12.00)  disc centre C=(8.0,8.0)  |PC|=6.403 px  angle(PC)=-38.66 deg (screen, z down)
+model stylus after -45: back end (2.293,14.121) -> tip end (7.243,9.172); rest screen angle -33.69 deg
+arm length L=7.25 px; groove r_out=4.60 r_in=2.00 px (needle aims 0.1 px inside the band)
+  rest  yaw=   0.00 deg  tip=(9.03,7.98)  r=1.03 px
+  park  yaw= -45.70 deg  tip=(10.09,13.51)  r=5.89 px
+  outer yaw= -32.90 deg  tip=(10.25,11.90)  r=4.50 px
+  inner yaw= -11.20 deg  tip=(9.70,9.23)  r=2.10 px

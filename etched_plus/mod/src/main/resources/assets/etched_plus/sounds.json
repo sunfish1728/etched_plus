@@ -1,0 +1,50 @@
+{
+  "etching.start": {
+    "sounds": [
+      {
+        "type": "file",
+        "name": "etched:ui/etching_table/take_result1"
+      }
+    ]
+  },
+  "etching.scratch": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.grindstone.use"
+      }
+    ]
+  },
+  "etching.label": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.note_block.chime"
+      }
+    ]
+  },
+  "etching.pop": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:entity.item.pickup"
+      }
+    ]
+  },
+  "etching.ready": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.note_block.bell"
+      }
+    ]
+  },
+  "etching.fail": {
+    "sounds": [
+      {
+        "type": "event",
+        "name": "minecraft:block.note_block.bass"
+      }
+    ]
+  }
+}
