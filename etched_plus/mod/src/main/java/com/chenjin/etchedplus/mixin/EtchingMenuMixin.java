@@ -38,6 +38,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     @Unique private String etchedPlus$input;
 
     public EtchSession etchedPlus$session() { return etchedPlus$active; }
+    public java.util.Optional<net.minecraft.core.BlockPos> etchedPlus$pos() { return access.evaluate((level,pos)->pos); }
     public void etchedPlus$submit(ServerPlayer sender,long token) {
         if (etchedPlus$active!=null) access.execute((level,pos)->{
             if (level==sender.level()) etchedPlus$active.submit(sender,token,url,pos);

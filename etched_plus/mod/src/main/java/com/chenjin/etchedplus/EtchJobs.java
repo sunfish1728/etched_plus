@@ -79,6 +79,14 @@ public final class EtchJobs extends SavedData {
             e.setCanceled(true);
         }
     }
+    // Menus opened without a block use (Cinematic Interactions begins its scene this way) skip use().
+    @SubscribeEvent public static void open(PlayerContainerEvent.Open e) {
+        if (e.getEntity() instanceof ServerPlayer player && e.getContainer() instanceof EtchSession.Access access
+                && access.etchedPlus$pos().filter(pos->get(player.serverLevel()).busy(pos)).isPresent()) {
+            player.displayClientMessage(Component.translatable("etched_plus.etch.busy"),true);
+            player.closeContainer();
+        }
+    }
     @SubscribeEvent public static void watch(ChunkWatchEvent.Watch e) {
         get(e.getLevel()).jobs.forEach((pos,j)->{
             if (new ChunkPos(pos).equals(e.getPos())) EtchNet.send(e.getPlayer(),packet(e.getLevel(),j));

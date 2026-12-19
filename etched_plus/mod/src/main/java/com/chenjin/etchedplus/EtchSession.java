@@ -16,6 +16,7 @@ public final class EtchSession {
     public interface Access {
         void etchedPlus$submit(ServerPlayer player,long token);
         EtchSession etchedPlus$session();
+        Optional<net.minecraft.core.BlockPos> etchedPlus$pos();
     }
 
     // Wrap only the third addSlot argument. Preserve Etched's onTake when disabled.

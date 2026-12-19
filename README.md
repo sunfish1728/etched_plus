@@ -1,6 +1,6 @@
 # Etched Plus（唱片模組：附屬）
 
-版本：0.9.1
+版本：0.10.0
 
 Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 附屬模組。
 
@@ -13,6 +13,8 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 - **彩膠與透明膠**：樹脂膠粒（史萊姆球＋蜜脾）壓出半透明唱片；樹脂膠粒加染料成彩膠粒（混色方式同原版皮革）。顏色一路保留到蝕刻後的唱片。黑膠（碳黑）熱餅冷卻 90 秒，彩膠／透明膠 60 秒。
 - **紋路與壓紋模板**：壓片機放好熱餅、壓桿壓下前可加料做紋路（加熱餅＝大理石紋、加膠粒＝潑濺點、加染料＝漩渦），預設最多 3 層。5 種壓紋模板（半半、同心圓、放射、漸層、星點）裝在壓片機上不消耗，可向吟遊詩人買、在寶箱找到，或用鐵錠＋樹脂膠粒複製。高爐回收時依面積混成平均色。
 - **沉浸顯示相容（皆為選配）**：裝了 Sodium Dynamic Lights 時，手持或掉落的熱黑膠餅會發光並隨冷卻變暗，壓片瞬間閃光；Oculus 光影包開啟 labPBR 時，黑膠有光澤、熱餅裂紋自發光；裝了 Subtle Effects 時，熱餅與壓片會冒蒸氣。玩家端設定 `[compat]` 可分別關閉。
+- **Cinematic Interactions 相容（選配）**：裝了 Cinematic Interactions 時，蝕刻台與專輯唱片機變成第一人稱場景——用手把唱片和標籤放上桌、在場景裡貼網址、選標籤圖樣、按蝕刻；專輯唱片機頂上 3×3 唱片架用手插拔。上傳與選曲仍在一般介面。玩家端設定 `[compat] cinematicInteractions` 可關閉。
+- **唱片音量**：唱片與唱片機的聲音（RECORDS 類別中的原版唱片、Etched 唱片、專輯唱片機、蝕刻動畫試聽）預設放大 1.5 倍，不改變聽得到的距離；音符盒不受影響。玩家端設定 `[audio] recordVolumeMultiplier`（0.0–4.0，預設 1.5，1.0＝原版音量）。
 - **JEI**：所有配方可查，另有「唱片壓製」「唱片蝕刻」分類。
 
 ## 安裝
@@ -35,12 +37,13 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 - `etched-3.0.4.jar`（Etched 本體）
 - `jei-api-15.75.0.244.jar`（只取 JEI 15.75.0.244 jar 中的 `mezz/jei/api/` 類別，編譯用）
 - `sodiumdynamiclights-api-1.0.10.jar`（只取 Sodium Dynamic Lights 1.0.10 的 ItemLightSource、ItemLightSources、DynamicLightHandler、DynamicLightHandlers 類別，編譯用）
+- `cinematic-0.18.30.jar`（Cinematic Interactions 0.18.30 原 jar 改名，只用其附屬 API `dev.dyslexic.cinematic.api` 與場景基底類別，編譯用）
 
 ```powershell
 etched_plus\mod\build-jar.bat
 ```
 
-成品在 `etched_plus/dist/etched_plus-0.9.1.jar`。
+成品在 `etched_plus/dist/etched_plus-0.10.0.jar`。
 
 ## 授權
 GNU GPL v3.0（與 Etched 相同），見 `LICENSE`。內含的第三方函式庫見 `THIRD_PARTY_NOTICES.md`。

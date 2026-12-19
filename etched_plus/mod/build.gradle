@@ -60,6 +60,7 @@ dependencies {
     compileOnly etched
     compileOnly files('libs/sodiumdynamiclights-api-1.0.10.jar')
     compileOnly files('libs/jei-api-15.75.0.244.jar')
+    compileOnly files('libs/cinematic-0.18.30.jar')
     runtimeOnly etched
 }
 
@@ -197,14 +198,14 @@ tasks.register('phaseThreeCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseThreeCheck' }
 
-['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck','phaseTenCheck':'PhaseTenCheck','phaseElevenCheck':'PhaseElevenCheck'].each { taskName, checkClass ->
+['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck','phaseTenCheck':'PhaseTenCheck','phaseElevenCheck':'PhaseElevenCheck','phaseTwelveCheck':'PhaseTwelveCheck'].each { taskName, checkClass ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.smoke.runtimeClasspath
         mainClass = "com.chenjin.etchedplus.${checkClass}"
         enableAssertions = true
     }
 }
-tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck','phaseTenCheck','phaseElevenCheck' }
+tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck','phaseTenCheck','phaseElevenCheck','phaseTwelveCheck' }
 
 // Standalone Forge lacks the launch-time event transformations. Use the local
 // vanilla classes for the inventory and NBT checks only, without a game launch.

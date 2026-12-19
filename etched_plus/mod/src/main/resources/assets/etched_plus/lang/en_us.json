@@ -1,4 +1,12 @@
 {
+  "etched_plus.configuration.cinematicInteractions": "Cinematic Interactions scenes",
+  "etched_plus.cinematic.hint.etching": "Place a blank disc and a label, paste a link, choose a label style, then press Etch",
+  "etched_plus.cinematic.hint.album": "Slot discs into the album jukebox by hand",
+  "etched_plus.cinematic.url": "Click to enter a link (Ctrl+V pastes)",
+  "etched_plus.cinematic.title": "Etching table",
+  "etched_plus.cinematic.album": "Album jukebox",
+  "etched_plus.configuration.recordVolumeMultiplier": "Record volume multiplier",
+  "etched_plus.configuration.audio": "Audio",
   "etched_plus.configuration.dynamicLights": "Dynamic lights",
   "etched_plus.configuration.fancyParticles": "Enhanced steam",
   "etched_plus.upload.title": "Upload audio",

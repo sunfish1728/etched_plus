@@ -40,6 +40,11 @@ public final class VinylModels {
                 com.chenjin.etchedplus.compat.PuckLights.register();
             if (mods.isLoaded("subtle_effects"))
                 RecordPress.steamTicker=com.chenjin.etchedplus.compat.PuckSteam.register();
+            // Common setup registered the station definitions first; scenes follow the client config.
+            if (mods.isLoaded("cinematic") && (!Config.CLIENT.isLoaded() || Config.CINEMATIC.get())) {
+                try { com.chenjin.etchedplus.compat.cinematic.CinematicScenes.register(); }
+                catch (LinkageError old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions scenes not usable",old); }
+            }
             for (var item:List.of(HOT,COLD,ROUGH))
                 ItemProperties.register(item.get(),KIND,(stack,level,entity,seed)->
                     switch (VinylData.read(stack.getTag()).kind()) {

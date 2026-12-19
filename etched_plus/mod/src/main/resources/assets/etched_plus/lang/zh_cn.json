@@ -1,4 +1,12 @@
 {
+  "etched_plus.configuration.cinematicInteractions": "Cinematic Interactions 场景",
+  "etched_plus.cinematic.hint.etching": "放上空白唱片与标签、粘贴网址、选标签样式，再按蚀刻",
+  "etched_plus.cinematic.hint.album": "把唱片一张张放进专辑唱片机",
+  "etched_plus.cinematic.url": "点此输入网址（Ctrl+V 粘贴）",
+  "etched_plus.cinematic.title": "蚀刻台",
+  "etched_plus.cinematic.album": "专辑唱片机",
+  "etched_plus.configuration.recordVolumeMultiplier": "唱片音量倍率",
+  "etched_plus.configuration.audio": "音频",
   "etched_plus.configuration.dynamicLights": "动态光源",
   "etched_plus.configuration.fancyParticles": "蒸汽特效",
   "etched_plus.upload.title": "上传音频",

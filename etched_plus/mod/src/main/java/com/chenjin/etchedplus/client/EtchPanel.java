@@ -51,15 +51,31 @@ public final class EtchPanel extends AbstractButton {
         }
     }
     @SubscribeEvent public static void init(ScreenEvent.Init.Post event) {
-        if (event.getScreen() instanceof EtchingScreen s && Config.ETCH.get()) {
+        if (!(event.getScreen() instanceof EtchingScreen s)) return;
+        // A different menu than the one this panel followed: an earlier status is not for it.
+        // Re-initialising the same screen (for example on resize) keeps the status.
+        if (panel==null || panel.screen.getMenu()!=s.getMenu()) latest=null;
+        if (Config.ETCH.get()) {
             var box=UploadClient.field(s);
             if (box!=null) event.addListener(panel=new EtchPanel(s,box));
         }
     }
     @SubscribeEvent public static void close(ScreenEvent.Closing e) {
+        if (e.getScreen() instanceof EtchingScreen) latest=null;
         if (panel!=null && e.getScreen()==panel.screen) panel=null;
     }
+    // Last status for any etching menu, so a screenless view (Cinematic scene) can follow it too.
+    // Cleared when a different etching menu opens or an etching screen closes, when a scene starts or ends, and on logout:
+    // container ids are reused, so a stale status could match a new menu with the same id.
+    private static EtchNet.Status latest;
+    public static EtchNet.Status latest(int menu) {
+        var s=latest;
+        return s!=null && s.menu()==menu ? s : null;
+    }
+    public static void forgetLatest() { latest=null; }
+    @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) { latest=null; }
     static void receive(EtchNet.Status s) {
+        latest=s;
         if (panel!=null && panel.screen.getMenu().containerId==s.menu()) panel.status=s;
     }
     static void upload(Component error) {

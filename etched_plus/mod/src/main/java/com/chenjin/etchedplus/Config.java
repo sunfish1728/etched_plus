@@ -9,7 +9,7 @@ public final class Config {
     public static final long MB = 1024L * 1024;
 
     static final ForgeConfigSpec.BooleanValue ENABLED;
-    public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES;
+    public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES, CINEMATIC;
     static final ForgeConfigSpec.IntValue MAX_FILE, LEVEL, QUOTA, COOLDOWN, CONCURRENT;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> FORMATS;
 
@@ -27,7 +27,7 @@ public final class Config {
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXTRA;
     public enum Eject { POP, INVENTORY }
     public static final ForgeConfigSpec.BooleanValue ETCH, PREVIEW, PARTICLES;
-    public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME;
+    public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME, RECORD_VOLUME;
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
     static final ForgeConfigSpec.IntValue PICKUP;
     public static final ForgeConfigSpec.BooleanValue PRESS_ENABLED, DISC_SMELTING;
@@ -100,6 +100,10 @@ public final class Config {
         b.push("compat");
         DYNAMIC_LIGHTS = b.define("dynamicLights",true);
         FANCY_PARTICLES = b.define("fancyParticles",true);
+        CINEMATIC = b.comment("Cinematic Interactions scenes for the etching table and album jukebox. Restart to apply.").define("cinematicInteractions",true);
+        b.pop();
+        b.push("audio");
+        RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
         CLIENT = b.build();
     }
