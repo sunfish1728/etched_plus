@@ -1,5 +1,6 @@
 package com.chenjin.etchedplus;
 
+import com.chenjin.etchedplus.client.ToolStatus.*;
 import com.mojang.logging.LogUtils;
 import java.io.*;
 import java.nio.file.*;
@@ -17,6 +18,21 @@ final class JsRuntime implements Runnable {
     private final int hours;
     private final YtBinary releases;
     private long next,delay=60;
+    volatile Part part=new Part(State.CHECKING,"",-1,"");
+    private String version="";
+    String name() {
+        Selection s=selected;
+        return s==null || s.value==null ? "" : s.value.split(":",2)[0];
+    }
+    void busy(String detail) {
+        Part old=part;
+        part=new Part(old.state(),old.version(),old.percent(),detail);
+    }
+    void downloading(long bytes,long total) { part=YtBinary.progress(version,bytes,total); }
+    synchronized void force(boolean reinstall) {
+        next=0;
+        check(System.getProperty("os.name"),System.getProperty("os.arch"),System.currentTimeMillis(),true,reinstall);
+    }
     private boolean initialized;
     private record Selection(String value,Path managed,String digest) {}
     private volatile Selection selected;
@@ -111,53 +127,70 @@ final class JsRuntime implements Runnable {
         check(System.getProperty("os.name"),System.getProperty("os.arch"),System.currentTimeMillis());
     }
     void check(String os,String arch,long now) {
+        check(os,arch,now,false,false);
+    }
+    private synchronized void check(String os,String arch,long now,boolean force,boolean reinstall) {
         if (now<next) return;
-        Path state=bin.resolve("deno.txt");
-        boolean auto=mode.equalsIgnoreCase("auto");
-        String name;
-        try { name=auto ? asset(os,arch) : ""; }
-        catch (IOException unsupported) {
-            next=Long.MAX_VALUE;
-            choose(null,null);
-            if (download) LogUtils.getLogger().warn("Managed Deno unavailable on {}/{}",os,arch);
-            return;
-        }
+        part=new Part(State.CHECKING,version,-1,"");
+        String detail="";
         try {
-            String old="",verified="";
-            long checked=0;
-            if (auto && usable(target) && !Files.isSymbolicLink(target) && Files.isRegularFile(state)) {
-                var lines=Files.readAllLines(state);
-                if (lines.size()==5 && lines.get(1).equals(name) && lines.get(4).matches("[0-9]{1,15}")
-                        && hash(target,MAX).equals(lines.get(3))) {
-                    verified=lines.get(3);
-                    old=lines.get(2);
-                    checked=Long.parseLong(lines.get(4));
-                }
-            }
-            choose(checked>0 ? target : null,verified);
-            if (!auto || !download) { next=Long.MAX_VALUE; return; }
-            if (checked>0 && (hours==0 || now-checked<TimeUnit.HOURS.toMillis(hours))) {
-                next=hours==0 ? Long.MAX_VALUE : checked+TimeUnit.HOURS.toMillis(hours);
+            Path state=bin.resolve("deno.txt");
+            boolean auto=mode.equalsIgnoreCase("auto");
+            String name;
+            try { name=auto ? asset(os,arch) : ""; }
+            catch (IOException unsupported) {
+                detail="Unsupported Deno platform";
+                next=Long.MAX_VALUE;
+                choose(null,null);
+                if (download) LogUtils.getLogger().warn("Managed Deno unavailable on {}/{}",os,arch);
                 return;
             }
-            Files.createDirectories(bin);
-            var sums=new ByteArrayOutputStream();
-            String tag=releases.fetch(BASE,name+".sha256sum",sums,4096);
-            String expected=checksum(sums.toString(java.nio.charset.StandardCharsets.UTF_8),name);
-            String digest=expected.equals(old) && checked>0 ? verified : install(name,tag,expected,target);
-            Path tmp=Files.createTempFile(bin,"deno-state-", ".tmp");
             try {
-                Files.write(tmp,List.of(tag,name,expected,digest,Long.toString(now)));
-                AudioFiles.publish(tmp,state);
-            } finally { Files.deleteIfExists(tmp); }
-            choose(target,digest);
-            next=hours==0 ? Long.MAX_VALUE : now+TimeUnit.HOURS.toMillis(hours);
-            delay=60;
-        } catch (Exception ex) {
-            if (!initialized || !auto || !usable(target)) choose(null,null);
-            next=auto && download ? System.currentTimeMillis()+delay*1000 : Long.MAX_VALUE;
-            LogUtils.getLogger().warn("Deno check failed ({})",ex.getClass().getSimpleName());
-            delay=Math.min(3600,delay*2);
+                String old="",verified="";
+                long checked=0;
+                if (auto && usable(target) && !Files.isSymbolicLink(target) && Files.isRegularFile(state)) {
+                    var lines=Files.readAllLines(state);
+                    if (lines.size()==5 && lines.get(1).equals(name) && lines.get(4).matches("[0-9]{1,15}")
+                            && hash(target,MAX).equals(lines.get(3))) {
+                        version=lines.get(0).matches("v[0-9.]{1,63}")?lines.get(0):"";
+                        verified=lines.get(3);
+                        old=lines.get(2);
+                        checked=Long.parseLong(lines.get(4));
+                    }
+                }
+                choose(checked>0 ? target : null,verified);
+                if (!auto || !download) { next=Long.MAX_VALUE; return; }
+                if (!force && checked>0 && (hours==0 || now-checked<TimeUnit.HOURS.toMillis(hours))) {
+                    next=hours==0 ? Long.MAX_VALUE : checked+TimeUnit.HOURS.toMillis(hours);
+                    return;
+                }
+                Files.createDirectories(bin);
+                var sums=new ByteArrayOutputStream();
+                String tag=releases.fetch(BASE,name+".sha256sum",sums,4096);
+                String expected=checksum(sums.toString(java.nio.charset.StandardCharsets.UTF_8),name);
+                String digest=!reinstall && expected.equals(old) && checked>0 ? verified : install(name,tag,expected,target);
+                Path tmp=Files.createTempFile(bin,"deno-state-", ".tmp");
+                try {
+                    Files.write(tmp,List.of(tag,name,expected,digest,Long.toString(now)));
+                    AudioFiles.publish(tmp,state);
+                } finally { Files.deleteIfExists(tmp); }
+                version=tag;
+                choose(target,digest);
+                next=hours==0 ? Long.MAX_VALUE : now+TimeUnit.HOURS.toMillis(hours);
+                delay=60;
+            } catch (Exception ex) {
+                detail=YtBinary.reason(ex);
+                if (!initialized || !auto || !usable(target)) choose(null,null);
+                next=auto && download ? System.currentTimeMillis()+delay*1000 : Long.MAX_VALUE;
+                LogUtils.getLogger().warn("Deno check failed ({})",ex.getClass().getSimpleName());
+                delay=Math.min(3600,delay*2);
+            }
+        } finally {
+            State state=mode.equalsIgnoreCase("none")?State.DISABLED:!name().isEmpty()?State.READY:
+                    detail.isEmpty()?State.MISSING:State.FAILED;
+            String detected=state!=State.READY ? "" : selected.managed!=null ? version :
+                    releases.probeVersion(selected.value.substring(selected.value.indexOf(':')+1));
+            part=new Part(state,detected,-1,detail);
         }
     }
     private void choose(Path managed,String digest) {
@@ -181,7 +214,7 @@ final class JsRuntime implements Runnable {
             throw new InterruptedIOException();
         } finally { if (process.isAlive()) process.destroyForcibly(); }
     }
-    private String install(String name,String tag,String expected,Path target) throws IOException {
+    private String install(String name,String tag,String expected,Path target) throws IOException,InterruptedException {
         Path zip=Files.createTempFile(bin,"deno-zip-", ".tmp");
         try {
             try (var out=Files.newOutputStream(zip)) {
@@ -197,7 +230,7 @@ final class JsRuntime implements Runnable {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 String digest=hash(tmp,MAX);
                 if (name.endsWith("-linux-gnu.zip")) probe(tmp);
-                AudioFiles.publish(tmp,target);
+                releases.publish(tmp,target,()->choose(target,digest));
                 return digest;
             } finally { Files.deleteIfExists(tmp); }
         } finally { Files.deleteIfExists(zip); }

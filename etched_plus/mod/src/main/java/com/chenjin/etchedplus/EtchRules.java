@@ -17,6 +17,7 @@ public final class EtchRules {
             return true;
         }
         public boolean refreshResult() { return refresh; }
+        void retry() { percent=-1; }
         public boolean advance(int value) {
             if (value<=percent) return false;
             percent=value;

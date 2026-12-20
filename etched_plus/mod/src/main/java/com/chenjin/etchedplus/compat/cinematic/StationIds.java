@@ -12,6 +12,8 @@ import java.util.List;
 // Plain data shared by the Cinematic stations. No Cinematic types, so smoke checks can load it.
 public final class StationIds {
     private StationIds() {}
+    /** Cinematic Interactions support is off: no stations or scenes are registered. Flip to re-enable. */
+    public static final boolean ENABLED = false;
     public static final ResourceLocation ETCHING=new ResourceLocation("etched_plus","etching_table");
     public static final ResourceLocation ALBUM=new ResourceLocation("etched_plus","album_jukebox");
     public static final ResourceLocation ETCHING_BLOCK=new ResourceLocation("etched","etching_table");

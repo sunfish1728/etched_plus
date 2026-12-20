@@ -8,6 +8,8 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.*;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
+import net.minecraft.client.gui.screens.ConfirmLinkScreen;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -55,14 +57,21 @@ public final class EtchPanel extends AbstractButton {
         // A different menu than the one this panel followed: an earlier status is not for it.
         // Re-initialising the same screen (for example on resize) keeps the status.
         if (panel==null || panel.screen.getMenu()!=s.getMenu()) latest=null;
+        card=null;
         if (EtchCompat.etchingClient()) {
             var box=UploadClient.field(s);
-            if (box!=null) event.addListener(panel=new EtchPanel(s,box));
+            if (box!=null) {
+                event.addListener(panel=new EtchPanel(s,box));
+                event.addListener(card=new GuideCard(panel));
+            }
         }
+        // Tool status lives in the title row, inside the window in both layouts.
+        event.addListener(new ToolsButton(s));
+        ToolStatus.request();
     }
     @SubscribeEvent public static void close(ScreenEvent.Closing e) {
         if (e.getScreen() instanceof EtchingScreen) latest=null;
-        if (panel!=null && e.getScreen()==panel.screen) panel=null;
+        if (panel!=null && e.getScreen()==panel.screen) { panel=null; card=null; }
     }
     // Last status for any etching menu, so a screenless view (Cinematic scene) can follow it too.
     // Cleared when a different etching menu opens or an etching screen closes, when a scene starts or ends, and on logout:
@@ -183,6 +192,11 @@ public final class EtchPanel extends AbstractButton {
         String key=transfer && upload>=0?"uploading":stage.name().toLowerCase(Locale.ROOT);
         if (stage==Stage.IDLE && !field.getValue().isBlank()) key=hint;
         String line=msg(key,value).getString();
+        // Server-side detail while resolving, e.g. "yt-dlp downloading 42%" before the lookup can start.
+        if (stage==Stage.RESOLVING && upload<0 && status!=null && status.url().equals(field.getValue())) {
+            String detail=status.reason().getString();
+            if (!detail.isBlank()) line=detail;
+        }
         Component tip=null;
         if (ready) {
             int s=status.seconds();
@@ -193,6 +207,7 @@ public final class EtchPanel extends AbstractButton {
         } else if (failed) {
             tip=failure();
             if (!tip.getString().isBlank()) line=tip.getString();
+            if (onlineFailure()) tip=Component.empty().append(tip).append("\n").append(Component.translatable(HINT));
         }
         line=line.replace('\n',' ').replace('\r',' ');
         int width=64;
@@ -205,5 +220,155 @@ public final class EtchPanel extends AbstractButton {
         }
         if (tip!=null && mx>=x && mx<x+STRIP.w() && my>=y && my<y+STRIP.h())
             screen.setTooltipForNextRenderPass(font.split(tip,Math.min(220,screen.width-30)));
+    }
+    // ---- phase 19: tool status + gear in the title row, and the online-failure guidance card ----------------
+    static final String HINT="etched_plus.online.hint.manual";
+    /** Title row, inside the window: two status LEDs (x+1, x+10) and the 14x14 gear (x+21). */
+    public static final Rect TOOLS=new Rect(136,4,35,14);
+    private static GuideCard card;
+
+    /** The lookup for the URL in the field failed in the online (yt-dlp) path. */
+    boolean onlineFailure() {
+        return uploadFailure==null && UploadClient.uploadPercent()==-1 && status!=null && status.stage()==Stage.FAILED
+                && status.url().equals(field.getValue()) && ToolStatus.lastFailureWasOnline();
+    }
+
+    /** Screen areas outside the etching window drawn right now (the guidance card), e.g. for JEI exclusion. */
+    public static java.util.List<Rect2i> extraAreas() {
+        var c=card;
+        return c!=null && c.visible ? java.util.List.of(new Rect2i(c.getX(),c.getY(),c.getWidth(),c.getHeight())) : java.util.List.of();
+    }
+
+    static final class ToolsButton extends AbstractButton {
+        private long asked;
+        private String tipText;
+        ToolsButton(EtchingScreen s) {
+            super(s.getGuiLeft()+TOOLS.x(),s.getGuiTop()+TOOLS.y(),TOOLS.w(),TOOLS.h(),ToolsScreen.ui("title"));
+        }
+        @Override public void onPress() { ToolsScreen.open(); }
+        @Override protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
+        @Override protected void renderWidget(GuiGraphics g,int mx,int my,float pt) {
+            long now=Util.getMillis();
+            if (now-asked>=1000) { asked=now; ToolStatus.request(); }
+            var s=ToolStatus.snapshot();
+            boolean ok=s.serverSupports();
+            int x=getX(),y=getY();
+            g.blit(ToolsScreen.TEX,x+1,y+3,ToolsScreen.led(s.ytdlp(),ok,now)*8,168,7,7);
+            g.blit(ToolsScreen.TEX,x+10,y+3,ToolsScreen.led(s.runtime(),ok,now)*8,168,7,7);
+            g.blit(ToolsScreen.TEX,x+21,y,isHoveredOrFocused()?14:0,152,14,14);
+            var tip=Component.empty().append(ToolsScreen.ui("title"))
+                    .append("\n").append(ToolsScreen.ui("summary","yt-dlp",ToolsScreen.stateText(s.ytdlp(),ok)))
+                    .append("\n").append(ToolsScreen.ui("summary",ToolsScreen.runtimeName(s),ToolsScreen.stateText(s.runtime(),ok)));
+            if (!ok) tip.append("\n").append(ToolsScreen.ui("server_old"));
+            tip.append("\n").append(ToolsScreen.ui("open_hint"));
+            String key=tip.getString();
+            if (!key.equals(tipText)) { tipText=key; setTooltip(Tooltip.create(tip)); }
+        }
+    }
+
+    /** Left of the window (right edge at guiLeft-4): hint + "upload local file" + "open link in browser". */
+    static final class GuideCard extends AbstractWidget {
+        private static final int FULL_MAX=112,FULL_MIN=72,COMPACT=22,MAX_LINES=6;
+        private final EtchPanel owner;
+        private final Button upload,link;
+        private Boolean compact;
+        private String uploadTip;
+
+        GuideCard(EtchPanel owner) {
+            super(0,0,0,0,Component.translatable(HINT));
+            this.owner=owner;
+            upload=Button.builder(ToolsScreen.ui("upload"),b->UploadClient.start(null)).size(80,18).build();
+            link=Button.builder(ToolsScreen.ui("open_link"),b->openLink(owner.field.getValue().trim())).size(80,18).build();
+            link.setTooltip(Tooltip.create(ToolsScreen.ui("open_link.tip")));
+            visible=false;
+        }
+
+        static boolean web(String url) {
+            try {
+                var u=new java.net.URI(url);
+                String scheme=u.getScheme();
+                return scheme!=null && (scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https")) && u.getHost()!=null;
+            } catch (java.net.URISyntaxException | RuntimeException e) { return false; }
+        }
+
+        static void openLink(String url) {
+            if (!web(url)) return;
+            var mc=Minecraft.getInstance();
+            mc.pushGuiLayer(new ConfirmLinkScreen(ok->{
+                if (ok) Util.getPlatform().openUri(url);
+                mc.popGuiLayer();
+            },url,false));
+        }
+
+        /** Positions the card and its buttons; false when it must stay hidden. */
+        private boolean layout() {
+            var s=owner.screen;
+            int room=s.getGuiLeft()-6;
+            if (room<COMPACT || !owner.onlineFailure()) return false;
+            boolean small=room<FULL_MIN;
+            if (!Boolean.valueOf(small).equals(compact)) {
+                compact=small;
+                upload.setMessage(small?Component.empty():ToolsScreen.ui("upload"));
+                link.setMessage(small?Component.empty():ToolsScreen.ui("open_link"));
+                link.setTooltip(Tooltip.create(small?Component.empty().append(ToolsScreen.ui("open_link"))
+                        .append("\n").append(ToolsScreen.ui("open_link.tip")):ToolsScreen.ui("open_link.tip")));
+                uploadTip=null;
+            }
+            link.visible=web(owner.field.getValue().trim());
+            int w=small?COMPACT:Math.min(FULL_MAX,room),x=s.getGuiLeft()-4-w,y=s.getGuiTop()+20,by;
+            if (small) {
+                by=y+2;
+                upload.setX(x+2); upload.setY(by); upload.setWidth(18);
+                link.setX(x+2); link.setY(by+20); link.setWidth(18);
+            } else {
+                int lines=Math.min(MAX_LINES,Minecraft.getInstance().font.split(getMessage(),w-10).size());
+                by=y+16+lines*9+3;
+                upload.setX(x+5); upload.setY(by); upload.setWidth(w-10);
+                link.setX(x+5); link.setY(by+20); link.setWidth(w-10);
+            }
+            setX(x); setY(y); setWidth(w);
+            setHeight(by-y+18+(link.visible?20:0)+(small?2:5));
+            boolean can=UploadClient.available(),busy=UploadClient.busy();
+            upload.active=can && !busy;
+            Component tip=ToolsScreen.ui(!can?"upload.unavailable":busy?"upload.busy":"upload.tip");
+            if (small) tip=Component.empty().append(ToolsScreen.ui("upload")).append("\n").append(tip)
+                    .append("\n\n").append(getMessage());
+            if (!tip.getString().equals(uploadTip)) { uploadTip=tip.getString(); upload.setTooltip(Tooltip.create(tip)); }
+            return true;
+        }
+
+        @Override public void render(GuiGraphics g,int mx,int my,float pt) {
+            visible=layout();
+            super.render(g,mx,my,pt);
+        }
+
+        @Override protected void renderWidget(GuiGraphics g,int mx,int my,float pt) {
+            int x=getX(),y=getY(),w=getWidth();
+            g.blitNineSliced(ToolsScreen.TEX,x,y,w,getHeight(),4,32,32,64,176);
+            var font=Minecraft.getInstance().font;
+            if (!compact) {
+                g.blit(ToolsScreen.TEX,x+5,y+5,32,176,9,9);
+                g.drawString(font,ToolsScreen.ellipsize(font,ToolsScreen.ui("hint_title").getString(),w-21),x+16,y+6,0x8b2a20,false);
+                var lines=font.split(getMessage(),w-10);
+                for (int i=0;i<Math.min(MAX_LINES,lines.size());i++) g.drawString(font,lines.get(i),x+5,y+16+i*9,0x404040,false);
+                boolean overText=mx>=x && mx<x+w && my>=y && my<upload.getY();
+                if (overText && lines.size()>MAX_LINES) owner.screen.setTooltipForNextRenderPass(font.split(getMessage(),220));
+            }
+            upload.render(g,mx,my,pt);
+            if (link.visible) link.render(g,mx,my,pt);
+            if (compact) {
+                g.blit(ToolsScreen.TEX,upload.getX()+5,upload.getY()+4,41,176,9,9);
+                if (link.visible) g.blit(ToolsScreen.TEX,link.getX()+5,link.getY()+5,51,176,9,9);
+            }
+        }
+
+        @Override public boolean mouseClicked(double mx,double my,int button) {
+            if (!visible) return false;
+            if (upload.mouseClicked(mx,my,button)) return true;
+            if (link.visible && link.mouseClicked(mx,my,button)) return true;
+            return isMouseOver(mx,my); // swallow clicks on the card so a carried item is not thrown
+        }
+
+        @Override protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
     }
 }

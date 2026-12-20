@@ -119,6 +119,11 @@ public final class EtchSession {
                 data==null?"":clip(data.title().getString()),data==null?"":clip(data.artist()),seconds,source));
     }
     private static String clip(String s) { return s.substring(0,Math.min(256,s.length())); }
+    void retry(Component reason) {
+        if (stage!=Stage.DOWNLOADING && stage!=Stage.RESOLVING) return;
+        lookup.retry();
+        send(Stage.RESOLVING,0,reason,null);
+    }
     public void progress(Stage next,int value,Component reason) {
         if (!EtchRules.progressAllowed(stage,next)) return;
         if (next==Stage.DOWNLOADING && !lookup.advance(value)) return;

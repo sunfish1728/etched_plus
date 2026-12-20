@@ -45,6 +45,8 @@ public final class UploadClient {
     private final long id = ++serial;
     private final Limits policy = limits;
     private final java.lang.ref.WeakReference<net.minecraft.world.inventory.AbstractContainerMenu> originMenu;
+    // The etching screen the upload was started from; it may sit under a GUI layer (ToolsScreen) when the upload ends.
+    private final java.lang.ref.WeakReference<EtchingScreen> originScreen;
     private final BlockingQueue<Reply> replies = new ArrayBlockingQueue<>(16);
     private volatile int percent;
     private volatile boolean started;
@@ -59,6 +61,19 @@ public final class UploadClient {
         var screen = Minecraft.getInstance().screen;
         this.originMenu = callback == null && screen instanceof EtchingScreen etching
                 ? new java.lang.ref.WeakReference<>(etching.getMenu()) : null;
+        this.originScreen = originMenu != null ? new java.lang.ref.WeakReference<>((EtchingScreen)screen) : null;
+    }
+
+    /** Etching screen whose field should get the link: the top screen, or the origin screen under a GUI layer
+     *  while the player still has the same menu open; null when the menu was closed or replaced. */
+    private EtchingScreen fieldOwner(Minecraft mc) {
+        if (originMenu == null) return null;
+        var menu = originMenu.get();
+        if (menu == null) return null;
+        if (mc.screen instanceof EtchingScreen top) return top.getMenu() == menu && field(top) != null ? top : null;
+        var origin = originScreen == null ? null : originScreen.get();
+        return origin != null && origin.getMenu() == menu && mc.player != null && mc.player.containerMenu == menu
+                && field(origin) != null ? origin : null;
     }
 
     // ---- entry points shared by the screen button and the Cinematic scene -----------------
@@ -336,10 +351,8 @@ public final class UploadClient {
             }
             if (handled) {
                 // the caller (Cinematic scene) took the link
-            } else if (url != null && callback == null && originMenu != null
-                    && mc.screen instanceof EtchingScreen screen
-                    && screen.getMenu() == originMenu.get() && field(screen) != null) {
-                field(screen).setValue(url);
+            } else if (url != null && callback == null && fieldOwner(mc) != null) {
+                field(fieldOwner(mc)).setValue(url);
             } else if (url != null) {
                 mc.gui.getChat().addMessage(msg("copy").append(" ").append(Component.literal(url)
                         .withStyle(s -> s.withUnderlined(true).withColor(0x65caff)

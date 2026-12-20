@@ -33,6 +33,15 @@ public final class EtchedPlusJei implements IModPlugin {
     private static final RecipeType<Step> PRESS=RecipeType.create("etched_plus","pressing",Step.class);
     private static final RecipeType<Step> ETCH=RecipeType.create("etched_plus","etching",Step.class);
 
+    // Keep JEI's overlays clear of the online-failure guide card next to the etching table.
+    @Override public void registerGuiHandlers(IGuiHandlerRegistration r) {
+        r.addGuiContainerHandler(gg.moonflower.etched.client.screen.EtchingScreen.class,
+                new mezz.jei.api.gui.handlers.IGuiContainerHandler<gg.moonflower.etched.client.screen.EtchingScreen>() {
+            @Override public List<net.minecraft.client.renderer.Rect2i> getGuiExtraAreas(gg.moonflower.etched.client.screen.EtchingScreen screen) {
+                return com.chenjin.etchedplus.client.EtchPanel.extraAreas();
+            }
+        });
+    }
     @Override public void registerVanillaCategoryExtensions(IVanillaCategoryExtensionRegistration r) {
         r.getCraftingCategory().addCategoryExtension(ShapelessRecipe.class,
                 recipe -> recipe instanceof DyeRecipe || List.of(PressAssets.PELLETS,PressAssets.RESIN).stream()

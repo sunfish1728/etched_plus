@@ -18,6 +18,7 @@ class OnlineDownloader implements AutoCloseable {
     private final java.util.concurrent.atomic.AtomicInteger inflight = new java.util.concurrent.atomic.AtomicInteger();
     interface Progress {
         void stage(String key);
+        default void binary(com.chenjin.etchedplus.client.ToolStatus.Part part) {}
         void percent(int value);
     }
     private static final Set<String> DISALLOWED_ARGS = Set.of(
@@ -138,56 +139,126 @@ class OnlineDownloader implements AutoCloseable {
         long limit;
         try { limit=store.reserve(cap,opt.capacity,true); }
         catch (IOException full) { throw new Failure("full"); }
+        CompletableFuture<AudioStore.Entry> submitted=null;
         try {
             progress.stage("binary");
-            Path exe = binary.require(ticket);
+            binary.require(ticket,progress::binary);
             Files.createDirectories(tmp);
-            String prefix = "online-"+UUID.randomUUID()+".";
-            String template = "-";
-            progress.stage("info");
-            String runtime=binary.runtime();
-            String json = run(args(exe,link,opt,null,null,limit,runtime),ticket,null,null,limit,log);
-            OnlineMedia media = OnlineMedia.select(json,opt.minutes);
-            binary.observedVersion(media.version());
-            if (link.youtube() && !link.id().equals("yt:"+media.id())) throw new Failure("failed");
-            try {
-                progress.percent(0);
-                run(args(binary.require(ticket),link,opt,media.format(),template,limit,binary.runtime()),ticket,progress::percent,prefix,limit,log);
-                Path result;
-                try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
-                    var it = files.iterator();
-                    if (!it.hasNext()) throw new Failure("full");
-                    result = it.next();
-                    if (it.hasNext() || !Files.isRegularFile(result,LinkOption.NOFOLLOW_LINKS)) throw new Failure("format");
-                }
-                if (Files.size(result)>limit) throw new Failure("full");
-                progress.stage("verifying");
-                var sniff = AudioFormatSniffer.sniff(result);
-                switch (sniff.format()) {
-                    case M4A_AAC_LC, OPUS_WEBM, OPUS_OGG -> {}
-                    default -> throw new Failure("format",sniff.reason());
-                }
-                if (sniff.durationMs()>60000L*opt.minutes+1000) throw new Failure("long");
-                var source = new AudioStore.Source(link.id(),link.url(),media.title(),media.artist(),media.seconds());
-                synchronized (this) {
-                    if (closed) throw new Failure("unavailable");
-                }
+            for (String client:link.youtube()?CLIENTS:List.of("")) {
                 ticket.remaining();
+                log.extractor=false;
                 try {
-                    return store.add(result,media.title(),opt.capacity,source,ticket,opt.owner(),opt.ownerQuota()).join();
-                } catch (CompletionException ex) {
-                    Throwable cause = ex.getCause();
-                    if (cause instanceof IOException io && io.getMessage()!=null
-                            && (io.getMessage().contains("quota") || io.getMessage().contains("storage is full")))
-                        throw new Failure("full",io.getMessage());
-                    throw ex;
-                }
-            } finally {
-                try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
-                    for (Path f : files) Files.deleteIfExists(f);
+                    submitted=attempt(link,opt,progress,ticket,log,limit,client);
+                    var result=await(submitted,ticket);
+                    if (link.youtube()) LogUtils.getLogger().info("YouTube import succeeded player_client={}",
+                            client.isEmpty()?"default":client);
+                    return result;
+                } catch (Failure failure) {
+                    if (!log.extractor || !link.youtube() || client.equals(CLIENTS.get(CLIENTS.size()-1))
+                            || !Set.of("failed","login","format").contains(failure.key)) throw failure;
                 }
             }
-        } finally { store.release(limit); }
+            throw new Failure("failed");
+        } catch (ExecutionException ex) {
+            if (ex.getCause() instanceof IOException io && io.getMessage()!=null
+                    && (io.getMessage().contains("quota") || io.getMessage().contains("storage is full")))
+                throw new Failure("full",io.getMessage());
+            if (ex.getCause() instanceof Failure failure) throw failure;
+            throw ex;
+        } finally {
+            if (submitted==null) store.release(limit);
+            else submitted.whenComplete((entry,error)->store.release(limit));
+        }
+    }
+
+    // Never cancel the store's future: it owns the input and reservation through commit.
+    static <T> T await(CompletableFuture<T> future,ImportQueue.Ticket ticket) throws Exception {
+        while (true) {
+            try { return future.get(Math.min(ticket.remaining(),TimeUnit.MILLISECONDS.toNanos(100)),TimeUnit.NANOSECONDS); }
+            catch (TimeoutException waiting) { ticket.remaining(); }
+        }
+    }
+
+    static final List<String> CLIENTS=List.of("","web_safari","tv");
+    static List<String> clientArgs(List<String> args,OnlineLink link,String client) {
+        if (link.youtube() && !client.isEmpty()) {
+            if (!CLIENTS.contains(client)) throw new IllegalArgumentException("Unknown player client");
+            // yt-dlp uses the last dictionary for each extractor. Edit only that value.
+            String flag="--extractor-args";
+            for (int i=args.size()-3;i>0;i--) {
+                String arg=args.get(i);
+                String prefix=arg.startsWith(flag+"=") ? flag+"=" : "";
+                if (prefix.isEmpty() && !args.get(i-1).equals(flag)) continue;
+                String value=arg.substring(prefix.length());
+                if (!value.regionMatches(true,0,"youtube:",0,8)) continue;
+                var options=new StringJoiner(";");
+                for (String option:value.substring(8).split(";")) {
+                    if (!option.isEmpty() && !option.split("=",2)[0].trim().equalsIgnoreCase("player_client"))
+                        options.add(option);
+                }
+                args.set(i,prefix+"youtube:"+options.add("player_client="+client));
+                return args;
+            }
+            args.addAll(args.size()-2,List.of(flag,"youtube:player_client="+client));
+        }
+        return args;
+    }
+
+    private CompletableFuture<AudioStore.Entry> attempt(OnlineLink link,Options opt,Progress progress,ImportQueue.Ticket ticket,
+                                     ImportLog log,long limit,String client) throws Exception {
+        String prefix="online-"+UUID.randomUUID()+".";
+        CompletableFuture<AudioStore.Entry> submitted=null;
+        try {
+            progress.stage(client.isEmpty()?"info":"retry");
+            OnlineMedia media;
+            long stamp=binary.readStamp(ticket);
+            try {
+                Path exe=binary.verified();
+                String runtime=binary.runtime();
+                String json=run(clientArgs(args(exe,link,opt,null,null,limit,runtime),link,client),ticket,null,null,limit,log);
+                try { media=OnlineMedia.select(json,opt.minutes); }
+                catch (Failure ex) {
+                    if ("format".equals(ex.key)) { log.extractor=true; binary.extractorFailed(); }
+                    throw ex;
+                }
+                binary.observedVersion(media.version());
+                if (link.youtube() && !link.id().equals("yt:"+media.id())) throw new Failure("failed");
+                progress.percent(0);
+                run(clientArgs(args(binary.verified(),link,opt,media.format(),"-",limit,binary.runtime()),link,client),
+                        ticket,progress::percent,prefix,limit,log);
+            } finally { YtBinary.use.unlockRead(stamp); }
+            Path result;
+            try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
+                var it = files.iterator();
+                if (!it.hasNext()) throw new Failure("full");
+                result = it.next();
+                if (it.hasNext() || !Files.isRegularFile(result,LinkOption.NOFOLLOW_LINKS)) throw new Failure("format");
+            }
+            if (Files.size(result)>limit) throw new Failure("full");
+            progress.stage("verifying");
+            var sniff = AudioFormatSniffer.sniff(result);
+            switch (sniff.format()) {
+                case M4A_AAC_LC, OPUS_WEBM, OPUS_OGG -> {}
+                default -> throw new Failure("format",sniff.reason());
+            }
+            if (sniff.durationMs()>60000L*opt.minutes+1000) throw new Failure("long");
+            var source = new AudioStore.Source(link.id(),link.url(),media.title(),media.artist(),media.seconds());
+            synchronized (this) {
+                if (closed) throw new Failure("unavailable");
+            }
+            ticket.remaining();
+            submitted=store.add(result,media.title(),opt.capacity,source,ticket,opt.owner(),opt.ownerQuota());
+            return submitted;
+        } finally {
+            if (submitted==null) cleanup(prefix);
+            else submitted.whenComplete((entry,error)->cleanup(prefix));
+        }
+    }
+
+    private void cleanup(String prefix) {
+        try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
+            for (Path f : files) Files.deleteIfExists(f);
+        } catch (IOException ex) { LogUtils.getLogger().warn("Cannot remove import temporary file",ex); }
     }
 
     static String capture(InputStream input,Path target,long limit) throws IOException {
@@ -247,6 +318,7 @@ class OnlineDownloader implements AutoCloseable {
                 binary.failed("cannot start executable");
                 throw new Failure("unavailable",ex.toString());
             }
+            binary.started();
             running.add(proc);
         }
         Future<String> out = null, err = null;
@@ -274,7 +346,7 @@ class OnlineDownloader implements AutoCloseable {
         } finally {
             if (out!=null) out.cancel(true);
             if (err!=null) err.cancel(true);
-            if (proc.isAlive() || hasDescendants(proc)) kill(proc);
+            if (proc.isAlive() || hasDescendants(proc)) kill(proc,ticket.deadline);
             closeQuietly(proc.getInputStream());
             closeQuietly(proc.getErrorStream());
             running.remove(proc);
@@ -292,21 +364,33 @@ class OnlineDownloader implements AutoCloseable {
         List<ProcessHandle> children;
         try (var stream = process.descendants()) { children = stream.toList(); }
         catch (UnsupportedOperationException ex) { children = List.of(); }
-        for (int i=children.size()-1;i>=0;i--) children.get(i).destroyForcibly();
+        for (int i=children.size()-1;i>=0;i--) {
+            YtBinary.terminating(children.get(i));
+            children.get(i).destroyForcibly();
+        }
+        try { YtBinary.terminating(process.toHandle()); }
+        catch (UnsupportedOperationException ignored) {}
         process.destroyForcibly();
     }
-    private static void kill(Process process) {
+    private void kill(Process process,long expires) {
         killSignals(process);
-        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+        long now=System.nanoTime();
+        long deadline=now+Math.min(expires-now,TimeUnit.SECONDS.toNanos(2));
         try {
             long left = deadline-System.nanoTime();
             if (left>0) process.waitFor(left,TimeUnit.NANOSECONDS);
         } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
-        if (hasDescendants(process)) {
-            killSignals(process);
-        }
         if (process.isAlive() || hasDescendants(process)) {
-            LogUtils.getLogger().warn("yt-dlp process {} or its descendants may still be running after kill", process.pid());
+            try {
+                pipes.execute(()->{
+                    try {
+                        if (!process.waitFor(2,TimeUnit.SECONDS) || hasDescendants(process)) killSignals(process);
+                    } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
+                });
+            } catch (RejectedExecutionException busy) {
+                // Already signalled and tracked by YtBinary until exit.
+                LogUtils.getLogger().warn("No free reaper for yt-dlp process {}",process.pid());
+            }
         }
     }
     public void close() {

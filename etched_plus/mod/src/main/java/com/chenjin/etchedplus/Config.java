@@ -109,7 +109,7 @@ public final class Config {
         b.push("compat");
         DYNAMIC_LIGHTS = b.define("dynamicLights",true);
         FANCY_PARTICLES = b.define("fancyParticles",true);
-        CINEMATIC = b.comment("Cinematic Interactions scenes for the etching table and album jukebox. Restart to apply.").define("cinematicInteractions",true);
+        CINEMATIC = b.comment("Cinematic Interactions scenes for the etching table and album jukebox (support is currently disabled in this version; no effect).").define("cinematicInteractions",true);
         b.pop();
         b.push("audio");
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);

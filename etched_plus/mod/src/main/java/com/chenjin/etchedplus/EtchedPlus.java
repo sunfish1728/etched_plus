@@ -74,12 +74,13 @@ public final class EtchedPlus {
         event.enqueueWork(() -> {
             Network.register();
             CompatNet.register();
+            ToolNet.register();
             // Load every mixin target now and log one line for anything that did not apply.
             EtchCompat.report();
             SoundSourceManager.registerSource(new PlusSource());
             SoundSourceManager.registerSource(OnlineSource.INSTANCE);
-            // Optional Cinematic Interactions stations; the class is only touched when the mod is present.
-            if (net.minecraftforge.fml.ModList.get().isLoaded("cinematic")) {
+            // Cinematic Interactions support is switched off (StationIds.ENABLED); the code stays for later.
+            if (com.chenjin.etchedplus.compat.cinematic.StationIds.ENABLED && net.minecraftforge.fml.ModList.get().isLoaded("cinematic")) {
                 try { com.chenjin.etchedplus.compat.cinematic.CinematicStations.register(); }
                 catch (LinkageError | RuntimeException old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions API not usable",old); }
             }

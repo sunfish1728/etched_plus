@@ -44,7 +44,7 @@ public final class VinylModels {
             if (mods.isLoaded("subtle_effects"))
                 RecordPress.steamTicker=com.chenjin.etchedplus.compat.PuckSteam.register();
             // Common setup registered the station definitions first; scenes follow the client config.
-            if (mods.isLoaded("cinematic") && (!Config.CLIENT.isLoaded() || Config.bool(Config.CINEMATIC))) {
+            if (com.chenjin.etchedplus.compat.cinematic.StationIds.ENABLED && mods.isLoaded("cinematic") && (!Config.CLIENT.isLoaded() || Config.bool(Config.CINEMATIC))) {
                 try { com.chenjin.etchedplus.compat.cinematic.CinematicScenes.register(); }
                 catch (LinkageError | RuntimeException old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions scenes not usable",old); }
             }

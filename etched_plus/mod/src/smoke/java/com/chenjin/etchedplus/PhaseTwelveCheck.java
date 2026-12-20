@@ -29,8 +29,10 @@ public final class PhaseTwelveCheck {
         definitions();
         Path classes=Path.of(EtchedPlus.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         int scanned=references(classes);
-        guarded(classes.resolve("com/chenjin/etchedplus/EtchedPlus.class"),"CinematicStations");
-        guarded(classes.resolve("com/chenjin/etchedplus/VinylModels.class"),"CinematicScenes");
+        if (com.chenjin.etchedplus.compat.cinematic.StationIds.ENABLED) {
+            guarded(classes.resolve("com/chenjin/etchedplus/EtchedPlus.class"),"CinematicStations");
+            guarded(classes.resolve("com/chenjin/etchedplus/VinylModels.class"),"CinematicScenes");
+        }
         withoutCinematic();
         config();
         volume();
@@ -83,7 +85,9 @@ public final class PhaseTwelveCheck {
                 scanned++;
             }
         }
-        assert stations && scenes;
+        // Support switched off: the constant-false gate compiles the entry calls away entirely.
+        boolean on=com.chenjin.etchedplus.compat.cinematic.StationIds.ENABLED;
+        assert on ? stations && scenes : !stations && !scenes;
         assert scanned>50;
         return scanned;
     }

@@ -12,12 +12,8 @@ import net.minecraftforge.network.simple.SimpleChannel;
  */
 public final class CompatNet {
     private static final String VERSION = "1";
-    private static final SimpleChannel CHANNEL = NetworkRegistry.newSimpleChannel(
-            new ResourceLocation("etched_plus", "compat"), () -> VERSION, CompatNet::compatible, CompatNet::compatible);
-    private static boolean compatible(String version) {
-        return VERSION.equals(version) || NetworkRegistry.ABSENT.equals(version)
-                || NetworkRegistry.ACCEPTVANILLA.equals(version);
-    }
+    static final java.util.function.Predicate<String> ACCEPT = NetworkRegistry.acceptMissingOr(VERSION);
+    private static SimpleChannel channel;
     record Hello(boolean etching) {}
 
     private static final java.util.Map<java.util.UUID,net.minecraft.network.Connection> pending=
@@ -27,14 +23,15 @@ public final class CompatNet {
     static boolean waiting(ServerPlayer player) { return pending.get(player.getUUID())==player.connection.connection; }
 
     public static void connected(net.minecraft.network.Connection connection) {
-        if (!CHANNEL.isRemotePresent(connection) && !EtchCompat.etchingSupported())
+        if (!channel.isRemotePresent(connection) && !EtchCompat.etchingSupported())
             connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus requires a compatibility-aware server (0.10.1+)"));
     }
 
     private CompatNet() {}
 
     static void register() {
-        CHANNEL.messageBuilder(Hello.class, 0)
+        channel=NetworkRegistry.newSimpleChannel(new ResourceLocation("etched_plus","compat"),()->VERSION,ACCEPT,ACCEPT);
+        channel.messageBuilder(Hello.class, 0)
                 .encoder((p, b) -> b.writeBoolean(p.etching))
                 .decoder(b -> new Hello(b.readBoolean()))
                 .consumerNetworkThread((p, ctx) -> {
@@ -54,7 +51,7 @@ public final class CompatNet {
                             if (answered) return;
                             answered=true;
                             EtchCompat.serverEtching = p.etching;
-                            CHANNEL.reply(new Hello(EtchCompat.etchingSupported()), context);
+                            channel.reply(new Hello(EtchCompat.etchingSupported()), context);
                         });
                     }
                 })
@@ -64,7 +61,7 @@ public final class CompatNet {
     static void login(ServerPlayer player) {
         EtchCompat.forget(player.getUUID());
         try {
-            if (CHANNEL.isRemotePresent(player.connection.connection)) {
+            if (channel.isRemotePresent(player.connection.connection)) {
                 pending.put(player.getUUID(),player.connection.connection);
                 var connection=player.connection.connection;
                 java.util.concurrent.CompletableFuture.delayedExecutor(20,java.util.concurrent.TimeUnit.SECONDS)
@@ -72,7 +69,7 @@ public final class CompatNet {
                             if (waiting(player) && connection.isConnected())
                                 connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus negotiation timed out"));
                         }));
-                CHANNEL.send(PacketDistributor.PLAYER.with(() -> player), new Hello(EtchCompat.etchingSupported()));
+                channel.send(PacketDistributor.PLAYER.with(() -> player), new Hello(EtchCompat.etchingSupported()));
             } else if (!EtchCompat.etchingSupported()) {
                 player.connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus requires client 0.10.1+ for fallback"));
             }

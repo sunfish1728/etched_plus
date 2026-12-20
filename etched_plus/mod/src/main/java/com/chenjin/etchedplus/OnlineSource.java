@@ -63,6 +63,9 @@ public final class OnlineSource implements SoundDownloadSource {
     private static Component message(String key,Object... args) {
         return Component.translatable("etched_plus.online."+key,args);
     }
+    static Component manualHint(Component reason) {
+        return reason.copy().append(" ").append(message("hint.manual"));
+    }
     static final class RequestFlag {
         private final AtomicBoolean cancelled=new AtomicBoolean();
         void cancel() { cancelled.set(true); }
@@ -72,6 +75,12 @@ public final class OnlineSource implements SoundDownloadSource {
         private final ImportLog log=new ImportLog();
         private final long deadline=log.start+TimeUnit.SECONDS.toNanos(Config.TIMEOUT.get());
         private volatile boolean expired;
+        private volatile boolean waiting;
+        private Component failure(String key,String reason) {
+            if (waiting && key.equals("timeout")) return Component.translatable("etched_plus.tools.status.wait");
+            if (key.equals("binaryFailed")) return Component.translatable("etched_plus.tools.status.failed",reason);
+            return message(key);
+        }
         private final RequestFlag flag=new RequestFlag();
         private final UUID owner;
         private final Executor server;
@@ -91,14 +100,16 @@ public final class OnlineSource implements SoundDownloadSource {
                 if (!current() || player.hasDisconnected() || server!=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer())
                     return -1;
                 return level==0 || player.hasPermissions(level) ? 1 : 0;
-            },server).orTimeout(10,TimeUnit.SECONDS).join();
+            },server).orTimeout(Math.max(0,Math.min(deadline-System.nanoTime(),TimeUnit.SECONDS.toNanos(10))),TimeUnit.NANOSECONDS).join();
             if (access<0) throw new Failure("cancelled");
             if (access==0) throw new Failure("denied");
         }
         private void stage(EtchRules.Stage stage,int n,Component message) {
             if (expired && stage!=EtchRules.Stage.FAILED) return;
+            if (stage==EtchRules.Stage.FAILED) server.execute(()->{ if (current()) ToolNet.hint(player,true); });
             if (request!=null) server.execute(()->{ if (current()) request.progress(stage,n,message); });
-            else if (stage!=EtchRules.Stage.QUEUED) send(message,stage!=EtchRules.Stage.FAILED);
+            else if (stage==EtchRules.Stage.FAILED) send(manualHint(message),false);
+            else if (stage!=EtchRules.Stage.QUEUED) send(message,true);
         }
         private void send(Component text,boolean overlay) {
             server.execute(() -> {
@@ -141,7 +152,7 @@ public final class OnlineSource implements SoundDownloadSource {
                     String key=error instanceof TimeoutException ? "timeout" :
                             error instanceof RejectedExecutionException || error instanceof IOException ? "busy" : "failed";
                     if (error instanceof TimeoutException) request.expired=true;
-                    if (request.log.failed(link,key)) request.stage(EtchRules.Stage.FAILED,0,message(key));
+                    if (request.log.failed(link,key)) request.stage(EtchRules.Stage.FAILED,0,request.failure(key,""));
                 });
     }
 
@@ -235,6 +246,7 @@ public final class OnlineSource implements SoundDownloadSource {
 
     public static CompletableFuture<TrackData[]> resolveManagedDirect(Player player, String input) {
         if (PlusSource.matches(input)) {
+            if (player instanceof ServerPlayer sp) sp.server.execute(()->ToolNet.hint(sp,false));
             return lookup(player.getUUID(), () -> {
                 try {
                     return new PlusSource().resolveTracks(input, null, Proxy.NO_PROXY).toArray(TrackData[]::new);
@@ -259,6 +271,7 @@ public final class OnlineSource implements SoundDownloadSource {
 
     public static Request begin(ServerPlayer player,EtchSession session) {
         var request=new Request(player,session);
+        request.server.execute(()->{ if (request.current()) ToolNet.hint(player,false); });
         Request previous;
         synchronized (requests) {
             previous=requests.put(request.owner,request);
@@ -319,7 +332,21 @@ public final class OnlineSource implements SoundDownloadSource {
                         request==null ? null : request.owner,(long)Config.QUOTA.get()*Config.MB);
                 var target = OnlineDownloader.expand(link,ticket);
                 var e = s.downloader.download(target,options,new OnlineDownloader.Progress() {
+                    public void binary(com.chenjin.etchedplus.client.ToolStatus.Part part) {
+                        int n=part.percent();
+                        Component text=n<0 ? message("binary") : Component.translatable("etched_plus.tools.status.progress",n);
+                        if (request!=null) request.stage(EtchRules.Stage.RESOLVING,Math.max(0,n),text);
+                        else if (listener!=null) listener.progressStartRequest(text);
+                    }
                     public void stage(String key) {
+                        if (request!=null) request.waiting=key.equals("binary");
+                        if (key.equals("retry") && request!=null && request.request!=null) {
+                            request.server.execute(()->{
+                                if (request.current() && !request.expired) request.request.retry(message("info"));
+                            });
+                            return;
+                        }
+                        if (key.equals("retry")) key="info";
                         if (listener instanceof Request f) f.stage(key.equals("verifying") ? EtchRules.Stage.VERIFYING
                                 : EtchRules.Stage.RESOLVING,0,message(key));
                         else if (listener!=null) listener.progressStartRequest(message(key));
@@ -330,7 +357,8 @@ public final class OnlineSource implements SoundDownloadSource {
                 },ticket,log);
                 ticket.remaining();
                 authorize(s,link,request);
-                if (!link.equals(target)) s.store.alias(e.hash(),target.id(),link.id()).join();
+                ticket.remaining();
+                if (!link.equals(target)) OnlineDownloader.await(s.store.alias(e.hash(),target.id(),link.id()),ticket);
                 ticket.remaining();
                 return track(e,target.id(),listener);
             }
@@ -340,7 +368,7 @@ public final class OnlineSource implements SoundDownloadSource {
             String key = ex instanceof Failure f ? f.key : ex instanceof SocketTimeoutException || ex instanceof TimeoutException ? "timeout" : "failed";
             if (key.equals("cancelled")) throw new IOException("Import cancelled",ex);
             boolean first=log.failed(link,key);
-            Component text = message(key);
+            Component text = request==null ? message(key) : request.failure(key,ex.getMessage());
             if (listener!=null) listener.onFail();
             if (first && listener instanceof Request f) f.stage(EtchRules.Stage.FAILED,0,text);
             throw new IOException(text.getString(),ex);
