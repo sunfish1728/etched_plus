@@ -1,11 +1,11 @@
 # Etched Plus（唱片模組：附屬）
 
-版本：0.11.0
+版本：0.11.1
 
 Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 附屬模組。
 
 ## 功能
-- **YouTube／Bilibili 網址直接蝕刻成唱片**：伺服器自動下載官方 yt-dlp（SHA-256 校驗），抓原始音軌存進伺服器音訊倉庫；玩家不需要安裝或設定任何東西。支援 BV／av／b23.tv 短網址。
+- **YouTube／Bilibili 網址直接蝕刻成唱片**。伺服器會自動下載官方 yt-dlp 和 Deno，核對 SHA-256 後使用。支援 BV／av／b23.tv 短網址。下載時會顯示進度，失敗時可在伺服器記錄查看原因。玩家端不用另裝工具。
 - **本機音訊檔上傳**：蝕刻台旁的上傳鈕可以選電腦裡的音檔，分段上傳到伺服器（多人可用）。預設上限 15 MB，可設定。
 - **內建 Java 解碼器（不需要 ffmpeg）**：額外支援 m4a／AAC-LC（含分段式 fMP4）、Opus（Ogg／WebM）、FLAC、AIFF；mp3、ogg vorbis、wav 照用 Etched 原生解碼。播放時串流解碼，記憶體與 CPU 占用低。
 - **蝕刻台改版**：上傳鈕、蝕刻鈕、狀態列都收在蝕刻台面板內；按下「蝕刻」前不顯示成品。狀態分階段（取得資訊 → 排隊 → 下載 % → 驗證 → 就緒／失敗原因），下載中切換標籤圖樣或材料不會重來。按「蝕刻」後關閉介面，桌上播約 20 秒的蝕刻動畫（最後 6 秒小聲試聽），最後唱片從桌上彈出（前 5 秒只有蝕刻者能撿）。
@@ -21,6 +21,9 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 - 伺服器與玩家都要安裝 Etched 3.0.4 與本模組（網路協定版本需一致）。
 - **已測試組合**：Forge 47.4.28／47.4.29 ＋ Etched 3.0.4。`mods.toml` 接受的範圍較寬（Forge `[47,48)`、Etched `[3.0.4,4)`），但範圍內其他版本未實測；Etched 內部結構不符時，本模組的 Mixin 會自動降級停用對應功能而不是讓遊戲崩潰。
 - 伺服器設定檔 `etched_plus-server.toml`（存檔的 `serverconfig/`）：上傳大小、配額、格式、權限、線上下載開關、yt-dlp 路徑、傳輸限速、蝕刻動畫長度、壓片（冷卻秒數、壓桿次數）等。
+  - 在 `[online]` 中，`jsRuntime = "auto"`（留空亦同）優先使用模組管理的 Deno，尚未就緒時依序尋找伺服器 PATH 中的 Deno、Node.js、Bun。也可指定可信任的執行檔絕對路徑，例如 `jsRuntime = "C:/Program Files/nodejs/node.exe"`，或填 `"none"` 停用。沒有執行環境仍可嘗試匯入，部分 YouTube 影片可能受限。
+  - `autoDownloadJsRuntime = true` 會在自動模式下於背景下載 Deno 至遊戲目錄的 `etched_plus/bin/`。設為 `false` 仍可使用已驗證的本機副本。更新間隔沿用 `[ytdlp]` 的 `autoUpdateHours`，設為 0 可停用定期更新。變更執行環境設定後請重開世界或伺服器。
+  - `[online]` 的 `downloadTimeoutSeconds` 預設為 180 秒，包含排隊與重試。
 - 共用設定檔 `etched_plus-common.toml`：`pressing.allowDiscSmelting` 可關掉 Etched 原本「熔爐燒唱片得空白唱片」的配方。
 - 玩家端設定檔 `etched_plus-client.toml`：快取大小、解碼緩衝、試聽音量、粒子等。
 
@@ -44,7 +47,7 @@ Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/m
 etched_plus\mod\build-jar.bat
 ```
 
-成品在 `etched_plus/dist/etched_plus-0.11.0.jar`。
+成品在 `etched_plus/dist/etched_plus-0.11.1.jar`。
 
 ## 授權
 GNU GPL v3.0（與 Etched 相同），見 `LICENSE`。內含的第三方函式庫見 `THIRD_PARTY_NOTICES.md`。

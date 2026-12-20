@@ -26,8 +26,8 @@ public final class Config {
     static final ForgeConfigSpec.IntValue MINUTES;
     static final ForgeConfigSpec.IntValue TIMEOUT;
     static final ForgeConfigSpec.IntValue DOWNLOADS, QUEUED, REQUESTS;
-    static final ForgeConfigSpec.BooleanValue AUTO;
-    static final ForgeConfigSpec.ConfigValue<String> PATH;
+    static final ForgeConfigSpec.BooleanValue AUTO, AUTO_JS;
+    static final ForgeConfigSpec.ConfigValue<String> PATH, JS;
     static final ForgeConfigSpec.IntValue HOURS;
     static final ForgeConfigSpec.ConfigValue<String> COOKIES;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXTRA;
@@ -62,6 +62,8 @@ public final class Config {
         BILI = b.comment("Allow Bilibili links.").define("allowBilibili", true);
         ONLINE_LEVEL = b.comment("Minimum operator level for online imports.").defineInRange("permissionLevel", 0, 0, 4);
         MINUTES = b.comment("Maximum track length in minutes.").defineInRange("maxDurationMinutes", 20, 1, 1440);
+        JS = b.comment("auto (also blank), none, or trusted absolute executable path (deno, node, bun, qjs).").define("jsRuntime","auto");
+        AUTO_JS = b.comment("Download verified Deno in auto mode.").define("autoDownloadJsRuntime",true);
         TIMEOUT = b.comment("Total timeout in seconds including queue wait.").defineInRange("downloadTimeoutSeconds", 180, 1, 86400);
         DOWNLOADS = b.comment("Simultaneous online downloads.").defineInRange("maxConcurrentDownloads", 2, 1, 32);
         QUEUED = b.comment("Server-wide waiting slots.").defineInRange("maxQueuedDownloads", 8, 0, 256);
@@ -114,7 +116,7 @@ public final class Config {
         b.pop();
         CLIENT = b.build();
 
-        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, AUTO, ETCH, PRESS_ENABLED);
+        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, AUTO, AUTO_JS, ETCH, PRESS_ENABLED);
         COMMON_BOOLS = List.of(DISC_SMELTING);
         CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, CINEMATIC);
     }

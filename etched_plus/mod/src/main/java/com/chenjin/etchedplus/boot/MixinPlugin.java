@@ -2,6 +2,7 @@ package com.chenjin.etchedplus.boot;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -32,20 +33,37 @@ public final class MixinPlugin implements IMixinConfigPlugin {
     @Override public boolean shouldApplyMixin(String target, String mixinClass) {
         String mixin = MixinStatus.simpleName(mixinClass);
 
-        ClassNode node;
-        try {
-            node = MixinService.getService().getBytecodeProvider().getClassNode(target.replace('/', '.'), false);
-            if (node == null) throw new IllegalStateException("Missing bytecode");
-        } catch (Throwable unreadable) {
-            MixinStatus.fail(mixin, "Cannot inspect " + target + ": " + unreadable);
-            LOG.warn("etched_plus: cannot read {} for pre-check", target, unreadable);
-            return false;
+        ClassNode node = read(target.replace('/', '.'));
+        if (node == null) {
+            // Production ModLauncher cannot hand out untransformed bytes this early. Not being able to look is not a
+            // reason to drop the mixin: it is required=false, and postApply still verifies every hook.
+            LOG.debug("etched_plus: pre-check skipped for {} ({} unreadable)", mixin, target);
+            return true;
         }
         var problems = MixinPrecheck.precheck(mixin, node);
         if (problems.isEmpty()) return true;
         MixinStatus.fail(mixin, "target " + target + " does not match: " + String.join("; ", problems));
         LOG.warn("etched_plus: skipping {} - {} does not match this Etched build: {}", mixin, target, problems);
         return false;
+    }
+
+    /** Untransformed target bytes: Mixin's provider where it can, else the class-file resource; null when neither works. */
+    static ClassNode read(String name) {
+        try {
+            var node = MixinService.getService().getBytecodeProvider().getClassNode(name, false);
+            if (node != null) return node;
+        } catch (Throwable unsupported) {} // production ModLauncher: "does not support retrieval of untransformed bytecode"
+        String path = name.replace('.', '/') + ".class";
+        for (ClassLoader loader : new ClassLoader[]{Thread.currentThread().getContextClassLoader(), MixinPlugin.class.getClassLoader()}) {
+            if (loader == null) continue;
+            try (var in = loader.getResourceAsStream(path)) {
+                if (in == null) continue;
+                var node = new ClassNode();
+                new ClassReader(in.readAllBytes()).accept(node, 0);
+                return node;
+            } catch (Throwable ignored) {}
+        }
+        return null;
     }
 
     @Override public void postApply(String target, ClassNode node, String mixinClass, IMixinInfo info) {

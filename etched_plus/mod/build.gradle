@@ -198,7 +198,7 @@ tasks.register('phaseThreeCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseThreeCheck' }
 
-['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck','phaseTenCheck':'PhaseTenCheck','phaseElevenCheck':'PhaseElevenCheck','phaseTwelveCheck':'PhaseTwelveCheck','phaseThirteenCheck':'PhaseThirteenCheck','phaseFourteenCheck':'PhaseFourteenCheck','phaseFourteenS1Check':'PhaseFourteenS1Check','phaseFourteenS2Check':'PhaseFourteenS2Check','phaseFourteenG1Check':'PhaseFourteenG1Check','phaseFourteenLACheck':'PhaseFourteenLACheck','phaseFourteenLBCheck':'PhaseFourteenLBCheck','phaseFifteenACheck':'PhaseFifteenACheck','phaseFifteenCCheck':'PhaseFifteenCCheck','phaseSixteenCheck':'PhaseSixteenCheck'].each { taskName, checkClass ->
+['onlineLive':'OnlineLive', 'phaseFourCheck':'PhaseFourCheck', 'phaseFiveCheck':'PhaseFiveCheck','phaseSixCheck':'PhaseSixCheck','phaseSevenCheck':'PhaseSevenCheck','phaseEightCheck':'PhaseEightCheck','phaseNineCheck':'PhaseNineCheck','phaseTenCheck':'PhaseTenCheck','phaseElevenCheck':'PhaseElevenCheck','phaseTwelveCheck':'PhaseTwelveCheck','phaseThirteenCheck':'PhaseThirteenCheck','phaseFourteenCheck':'PhaseFourteenCheck','phaseFourteenS1Check':'PhaseFourteenS1Check','phaseFourteenS2Check':'PhaseFourteenS2Check','phaseFourteenG1Check':'PhaseFourteenG1Check','phaseFourteenLACheck':'PhaseFourteenLACheck','phaseFourteenLBCheck':'PhaseFourteenLBCheck','phaseFifteenACheck':'PhaseFifteenACheck','phaseFifteenCCheck':'PhaseFifteenCCheck','phaseSixteenCheck':'PhaseSixteenCheck','phaseSeventeenCheck':'PhaseSeventeenCheck'].each { taskName, checkClass ->
     tasks.register(taskName, JavaExec) {
         classpath = sourceSets.smoke.runtimeClasspath
         mainClass = "com.chenjin.etchedplus.${checkClass}"
@@ -206,7 +206,7 @@ tasks.named('check') { dependsOn 'phaseThreeCheck' }
         workingDir = projectDir
     }
 }
-tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck','phaseTenCheck','phaseElevenCheck','phaseTwelveCheck','phaseThirteenCheck','phaseFourteenCheck','phaseFourteenS1Check','phaseFourteenS2Check','phaseFourteenG1Check','phaseFourteenLACheck','phaseFourteenLBCheck','phaseFifteenACheck','phaseFifteenCCheck','phaseSixteenCheck' }
+tasks.named('check') { dependsOn 'phaseFourCheck', 'phaseFiveCheck', 'phaseSixCheck', 'phaseSevenCheck', 'phaseEightCheck', 'phaseNineCheck','phaseTenCheck','phaseElevenCheck','phaseTwelveCheck','phaseThirteenCheck','phaseFourteenCheck','phaseFourteenS1Check','phaseFourteenS2Check','phaseFourteenG1Check','phaseFourteenLACheck','phaseFourteenLBCheck','phaseFifteenACheck','phaseFifteenCCheck','phaseSixteenCheck','phaseSeventeenCheck' }
 
 // Standalone Forge lacks the launch-time event transformations. Use the local
 // vanilla classes for the inventory and NBT checks only, without a game launch.

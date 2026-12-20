@@ -30,7 +30,7 @@ class OnlineDownloader implements AutoCloseable {
             "--ffmpeg-location", "--external-downloader", "--downloader",
             "--external-downloader-args", "--downloader-args", "--postprocessor-args",
             "--ppa", "--use-postprocessor", "--no-max-filesize", "--max-filesize",
-            "--yes-playlist", "--update", "--update-to");
+            "--js-runtimes", "--no-js-runtimes", "--yes-playlist", "--update", "--update-to");
     // Short options are case-sensitive in yt-dlp (-p is password, -u is username; -P is paths, -U is update).
     private static final String DISALLOWED_SHORT = "oPaOU";
     // Valueless short options that may precede an attached disallowed flag (e.g. -qo/tmp/x).
@@ -71,9 +71,15 @@ class OnlineDownloader implements AutoCloseable {
     }
 
     static List<String> args(Path exe, OnlineLink link, Options opt, String format, String output, long limit) {
+        return args(exe,link,opt,format,output,limit,null);
+    }
+    static List<String> args(Path exe,OnlineLink link,Options opt,String format,String output,long limit,String runtime) {
         var cmd = new ArrayList<>(List.of(exe.toString(),"--ignore-config","--no-playlist","--no-warnings",
+                "--retries","3","--fragment-retries","3","--extractor-retries","2","--color","never",
                 "--newline","--socket-timeout",Integer.toString(Math.min(30,opt.timeout)),
                 "--encoding","utf-8","--no-cache-dir","--no-plugin-dirs","--downloader","native","--fixup","never"));
+        cmd.add("--no-js-runtimes");
+        if (runtime!=null) cmd.addAll(List.of("--js-runtimes",runtime));
         if (format == null) cmd.add("-J");
         else cmd.addAll(List.of("-f",format,"--no-part","--max-filesize",Long.toString(limit),
                 "--progress","--progress-template","download:[download] %(progress._percent_str)s","-o",output));
@@ -104,17 +110,22 @@ class OnlineDownloader implements AutoCloseable {
     AudioStore.Entry download(OnlineLink link, Options opt, Progress progress) throws Exception {
         try (var ticket = new ImportQueue(1,0).acquire(UUID.randomUUID(),
                 System.nanoTime()+TimeUnit.SECONDS.toNanos(opt.timeout), () -> true)) {
-            return download(link,opt,progress,ticket);
+            var log=new ImportLog();
+            try { return download(link,opt,progress,ticket,log); }
+            catch (Exception ex) {
+                log.failed(link,ex instanceof Failure f ? f.key : "failed");
+                throw ex;
+            }
         }
     }
 
-    AudioStore.Entry download(OnlineLink link, Options opt, Progress progress, ImportQueue.Ticket ticket) throws Exception {
+    AudioStore.Entry download(OnlineLink link, Options opt, Progress progress, ImportQueue.Ticket ticket,ImportLog log) throws Exception {
         inflight.incrementAndGet();
-        try { return download0(link,opt,progress,ticket); }
+        try { return download0(link,opt,progress,ticket,log); }
         finally { inflight.decrementAndGet(); }
     }
 
-    private AudioStore.Entry download0(OnlineLink link, Options opt, Progress progress, ImportQueue.Ticket ticket) throws Exception {
+    private AudioStore.Entry download0(OnlineLink link, Options opt, Progress progress, ImportQueue.Ticket ticket,ImportLog log) throws Exception {
         ticket.remaining();
         var hit = store.online(link.id());
         if (hit!=null) return hit;
@@ -134,13 +145,14 @@ class OnlineDownloader implements AutoCloseable {
             String prefix = "online-"+UUID.randomUUID()+".";
             String template = "-";
             progress.stage("info");
-            String json = run(args(exe,link,opt,null,null,limit),ticket,null,null,limit);
+            String runtime=binary.runtime();
+            String json = run(args(exe,link,opt,null,null,limit,runtime),ticket,null,null,limit,log);
             OnlineMedia media = OnlineMedia.select(json,opt.minutes);
             binary.observedVersion(media.version());
             if (link.youtube() && !link.id().equals("yt:"+media.id())) throw new Failure("failed");
             try {
                 progress.percent(0);
-                run(args(binary.require(ticket),link,opt,media.format(),template,limit),ticket,progress::percent,prefix,limit);
+                run(args(binary.require(ticket),link,opt,media.format(),template,limit,binary.runtime()),ticket,progress::percent,prefix,limit,log);
                 Path result;
                 try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
                     var it = files.iterator();
@@ -189,28 +201,39 @@ class OnlineDownloader implements AutoCloseable {
         return "";
     }
 
-    private static String read(InputStream input, int max, IntConsumer progress) throws IOException {
+    static String read(InputStream input, int max, IntConsumer progress,ImportLog log) throws IOException {
         var buf = new StringBuilder();
         try (var reader = new InputStreamReader(input,StandardCharsets.UTF_8)) {
             char[] chunk = new char[8192];
             StringBuilder line = new StringBuilder();
             int last = -1;
             for (int n;(n=reader.read(chunk))!=-1;) {
-                buf.append(chunk,0,Math.min(n,max-buf.length()));
-                if (progress!=null) for (int i=0;i<n;i++) {
+                if (log==null) buf.append(chunk,0,Math.min(n,max-buf.length()));
+                else {
+                    buf.append(chunk,0,n);
+                    if (buf.length()>max) buf.delete(0,buf.length()-max);
+                }
+                if (log!=null) for (int i=0;i<n;i++) {
                     if (chunk[i]=='\n' || chunk[i]=='\r') {
-                        int value = OnlineMedia.percent(line.toString());
+                        log.line(line.toString());
+                        int value = progress==null ? -1 : OnlineMedia.percent(line.toString());
                         if (value>last) { progress.accept(value); last=value; }
                         line.setLength(0);
-                    } else if (line.length()<512) line.append(chunk[i]);
+                    } else if (line.length()<4096) line.append(chunk[i]);
                 }
+            }
+            if (log!=null && !line.isEmpty()) {
+                log.line(line.toString());
+                int value=progress==null ? -1 : OnlineMedia.percent(line.toString());
+                if (value>last) progress.accept(value);
             }
         }
         return buf.toString();
     }
     ProcessBuilder process(List<String> args) { return new ProcessBuilder(args); }
 
-    private String run(List<String> args,ImportQueue.Ticket ticket,IntConsumer progress,String prefix,long limit) throws Exception {
+    private String run(List<String> args,ImportQueue.Ticket ticket,IntConsumer progress,String prefix,long limit,ImportLog log) throws Exception {
+        log.exit="n/a"; log.extractor=false;
         var builder = process(args);
         // Keep the standalone executable isolated from external media programs and user caches.
         builder.environment().put("PATH",tmp.resolve("no-external-tools").toString());
@@ -230,8 +253,8 @@ class OnlineDownloader implements AutoCloseable {
         try {
             proc.getOutputStream().close();
             try {
-                out = pipes.submit(() -> prefix==null ? read(proc.getInputStream(),8<<20,null) : capture(proc.getInputStream(),tmp.resolve(prefix+"audio"),limit));
-                err = pipes.submit(() -> read(proc.getErrorStream(),32768,progress));
+                out = pipes.submit(() -> prefix==null ? read(proc.getInputStream(),8<<20,null,null) : capture(proc.getInputStream(),tmp.resolve(prefix+"audio"),limit));
+                err = pipes.submit(() -> read(proc.getErrorStream(),32768,progress,log));
             } catch (RejectedExecutionException busy) {
                 throw new Failure("busy",busy.toString());
             }
@@ -239,20 +262,21 @@ class OnlineDownloader implements AutoCloseable {
                 ticket.remaining();
                 if (out.isDone()) out.get();
             }
+            log.exit=Integer.toString(proc.exitValue());
             String detail = err.get(ticket.remaining(),TimeUnit.NANOSECONDS).strip();
-            String stdout = out.get(ticket.remaining(),TimeUnit.NANOSECONDS);
             if (proc.exitValue()!=0) {
+                if (log.extractor) binary.extractorFailed();
                 String key = detail.contains("[PYI-") ? "unavailable" : OnlineMedia.error(detail);
                 binary.failed("exit "+proc.exitValue()+" ("+key+")");
-                throw new Failure(key,detail);
+                throw new Failure(key);
             }
-            return stdout;
+            return out.get(ticket.remaining(),TimeUnit.NANOSECONDS);
         } finally {
             if (out!=null) out.cancel(true);
             if (err!=null) err.cancel(true);
+            if (proc.isAlive() || hasDescendants(proc)) kill(proc);
             closeQuietly(proc.getInputStream());
             closeQuietly(proc.getErrorStream());
-            if (proc.isAlive() || hasDescendants(proc)) kill(proc);
             running.remove(proc);
         }
     }
@@ -293,9 +317,9 @@ class OnlineDownloader implements AutoCloseable {
             running.clear();
         }
         for (Process p : snapshot) {
+            killSignals(p);
             closeQuietly(p.getInputStream());
             closeQuietly(p.getErrorStream());
-            killSignals(p);
         }
         pipes.shutdownNow();
         binary.close();

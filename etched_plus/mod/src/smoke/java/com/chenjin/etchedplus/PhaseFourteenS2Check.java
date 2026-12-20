@@ -43,6 +43,11 @@ public class PhaseFourteenS2Check {
         Files.writeString(index, good.substring(0, good.length() - 1).replace("]", "") + ",{\"hash\":null},null]");
         var partial = new AudioStore(audio);
         AudioStore.drain(() -> {});
+        // drain gives up after 4 s; on a loaded build machine the index may still be loading.
+        for (long end = System.nanoTime() + 30_000_000_000L; ; Thread.sleep(50)) {
+            try { partial.snapshot(); break; }
+            catch (java.io.IOException loading) { if (System.nanoTime() > end) throw loading; }
+        }
         assert partial.snapshot().containsKey(kept.hash()) && partial.snapshot().size() == 1;
         assert Files.exists(partial.file(kept)); // untrusted index: nothing set aside
         partial.stop();

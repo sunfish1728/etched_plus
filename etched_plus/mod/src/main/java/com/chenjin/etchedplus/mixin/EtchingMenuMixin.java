@@ -97,7 +97,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
         var request=OnlineSource.begin(p,session);
         boolean source=SoundSourceManager.isValidUrl(input);
         boolean local=TrackData.isLocalSound(input);
-        return OnlineSource.lookup(p.getUUID(),()->{
+        return OnlineSource.lookup(p.getUUID(),input,request,()->{
             if (!request.current()) throw new CancellationException();
             try {
                 if (source) {
