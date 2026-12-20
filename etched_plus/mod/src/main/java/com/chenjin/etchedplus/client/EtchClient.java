@@ -86,6 +86,8 @@ public final class EtchClient {
         if (e.getStage()!=RenderLevelStageEvent.Stage.AFTER_ENTITIES || mc.level==null || timeline==null) return;
         var camera=e.getCamera().getPosition();
         int range=mc.options.getEffectiveRenderDistance()*16;
+        var buffers=mc.renderBuffers().bufferSource();
+        boolean drew=false;
         for (var a:jobs.values()) {
             var pos=a.job.pos();
             if (!pos.closerToCenterThan(camera,range) || !mc.level.hasChunkAt(pos)
@@ -95,8 +97,10 @@ public final class EtchClient {
                     || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) continue;
             double time=timeline.time(mc.level.getGameTime()-a.job.start()+e.getPartialTick(),a.job.ticks());
             if (time>=timeline.duration()) continue;
-            EtchRenderer.draw(e.getPoseStack(),camera,a.job,state.getValue(BlockStateProperties.HORIZONTAL_FACING),time,a.cue);
+            EtchRenderer.draw(e.getPoseStack(),buffers,camera,a.job,state.getValue(BlockStateProperties.HORIZONTAL_FACING),time,a.cue);
+            drew=true;
         }
+        if (drew) EtchRenderer.flush(buffers);
     }
     private static final class Animation {
         final EtchNet.Start job;
@@ -126,7 +130,7 @@ public final class EtchClient {
             else audio.tick(job,timeline,previous,t);
             for (var e:timeline.events()) {
                 if (previous<e.t() && t>=e.t() && e.pop()) cue=e.t();
-                if (!loaded || !Config.PARTICLES.get() || !"etch_spark".equals(e.particles()) || !e.active(t)) continue;
+                if (!loaded || !Config.bool(Config.PARTICLES) || !"etch_spark".equals(e.particles()) || !e.active(t)) continue;
                 var state=level.getBlockState(pos);
                 if (!state.is(gg.moonflower.etched.core.registry.EtchedBlocks.ETCHING_TABLE.get())
                     || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) continue;

@@ -1,6 +1,7 @@
 package com.chenjin.etchedplus.audio;
 
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 
@@ -10,6 +11,11 @@ final class Source {
     final FileChannel file;
     final long length;
     long pos;
+    private int work=4<<20;
+    void beginRead() { work=2<<20; }
+    void spend(int units) throws IOException {
+        check((work-=units)>=0,"Audio scan budget exceeded");
+    }
     private long physical;
     private final byte[][] pages = new byte[4][8192];
     private final long[] starts = {-1,-1,-1,-1};
@@ -31,12 +37,13 @@ final class Source {
     }
 
     void rewind() throws IOException {
-        if (file!=null) file.position(0);
+        if (file!=null) { pos = 0; physical = 0; }
         else check(input.skip(-physical)==-physical,"Cannot loop a non-seekable stream");
     }
 
     void at(long offset) throws IOException {
         check(offset >= 0 && offset <= length, "Truncated audio or invalid offset");
+        spend(32);
         pos = offset;
     }
 
@@ -46,14 +53,18 @@ final class Source {
             if (pos >= starts[current] && pos-starts[current] < sizes[current]) return true;
             current = (current+1)%4;
         }
+        if (file != null) {
+            current = next++ & 3;
+            starts[current] = pos;
+            sizes[current] = file.read(ByteBuffer.wrap(pages[current]), pos);
+            if (sizes[current] <= 0) return false;
+            return true;
+        }
         if (physical != pos) {
-            if (file != null) file.position(pos);
-            else {
-                // Zulu 17 Files.newInputStream on a disk file supports signed skip.
-                if (pos<physical) check(input.skip(pos-physical)==pos-physical,
-                        "This audio layout requires a seekable cache");
-                else input.skipNBytes(pos-physical);
-            }
+            // Zulu 17 Files.newInputStream on a disk file supports signed skip.
+            if (pos<physical) check(input.skip(pos-physical)==pos-physical,
+                    "This audio layout requires a seekable cache");
+            else input.skipNBytes(pos-physical);
             physical = pos;
         }
         current = next++ & 3;
@@ -69,11 +80,13 @@ final class Source {
     }
 
     int u8() throws IOException {
+        spend(1);
         if (!more()) throw new EOFException("Truncated audio");
         return pages[current][(int)(pos++-starts[current])] & 255;
     }
 
     void read(byte[] b, int offset, int count) throws IOException {
+        spend(count);
         while (count > 0) {
             if (!more()) throw new EOFException("Truncated packet");
             int index = (int)(pos-starts[current]);

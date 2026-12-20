@@ -13,12 +13,6 @@
   ],
   "result": {
     "item": "etched_plus:vinyl_pellets",
-    "count": 2,
-    "nbt": {
-      "etched_plus:vinyl": {
-        "kind": "black",
-        "layers": []
-      }
-    }
+    "count": 2
   }
 }

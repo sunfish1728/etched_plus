@@ -22,7 +22,7 @@ public final class UploadNetwork {
     public record Reply(long id, long offset, String message) {}
     public static volatile BiConsumer<Connection,Object> receiver = (c,p) -> {};
     private static final Map<Connection, Peer> peers = new ConcurrentHashMap<>();
-    private static Uploads uploads;
+    private static volatile Uploads uploads;
 
     static void register(SimpleChannel channel) {
         channel.messageBuilder(Limits.class, 3, NetworkDirection.PLAY_TO_CLIENT)
@@ -84,7 +84,10 @@ public final class UploadNetwork {
         var store = EtchedPlus.store;
         try { AudioStore.IO.execute(() -> {
             if (store!=null) store.flush(System.nanoTime(),false);
-            for (var s : sessions.expire(now())) ((Peer)s.owner()).reply(s.id(), -1, "Upload timed out");
+            for (var s : sessions.expire(now())) {
+                var peer = (Peer)s.owner();
+                if (peer.current()) peer.reply(s.id(), -1, "Upload timed out");
+            }
         }); } catch (java.util.concurrent.RejectedExecutionException busy) { /* retry next tick interval */ }
     }
 
@@ -147,10 +150,12 @@ public final class UploadNetwork {
                     rejected = true;
                     blockedUntil = t + 1000;
                     AudioStore.IO.execute(() -> {
-                        var s = sessions.session(this, player);
-                        if (s != null) sessions.cancel(this, player);
-                        try { reply(s == null ? id(packet) : s.id(), -1, "Upload packet rate exceeded"); }
-                        finally { synchronized (this) { rejected = false; } }
+                        try {
+                            if (!current()) return;
+                            var s = sessions.session(this, player);
+                            if (s != null) sessions.cancel(this, player);
+                            reply(s == null ? id(packet) : s.id(), -1, "Upload packet rate exceeded");
+                        } finally { synchronized (this) { rejected = false; } }
                     });
                     return;
                 }
@@ -170,8 +175,11 @@ public final class UploadNetwork {
             return packet instanceof Begin b ? b.id : packet instanceof Part a ? a.chunk.id() : ((Cancel)packet).id;
         }
 
+        // Same world generation: still the registered peer and the Uploads instance has not been replaced or closed.
+        boolean current() { return peers.get(connection) == this && uploads == sessions; }
+
         void handle(Object packet) {
-            if (peers.get(connection) != this || !connection.isConnected()) return;
+            if (!current() || !connection.isConnected()) return;
             long id = id(packet);
             try {
                 AudioStore.Entry entry;
@@ -202,7 +210,7 @@ public final class UploadNetwork {
         }
 
         void reply(long id, long offset, String message) {
-            Network.send(connection, new Reply(id, offset, message));
+            if (connection.isConnected()) Network.send(connection, new Reply(id, offset, message));
         }
     }
 }

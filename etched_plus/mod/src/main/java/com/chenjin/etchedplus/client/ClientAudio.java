@@ -1,14 +1,23 @@
 package com.chenjin.etchedplus.client;
 
 import com.chenjin.etchedplus.*;
+import gg.moonflower.etched.api.sound.AbstractOnlineSoundInstance;
+import net.minecraft.client.resources.sounds.Sound;
+import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.network.Connection;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
+import net.minecraftforge.client.event.sound.PlaySoundEvent;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.loading.FMLPaths;
 
 import java.io.*;
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.net.URL;
 import java.nio.file.*;
 import java.util.*;
@@ -26,8 +35,22 @@ public final class ClientAudio {
     private final Connection connection;
     // All access to pending transfers and disk state runs on IO.
     private final Map<Long, Download> pending = new HashMap<>();
+    // M08: network-thread view of live downloads and queued payload bytes. Anything unknown is dropped
+    // before it reaches the cache worker, and a receive backlog fails the download instead of growing.
+    private final Set<Long> known = ConcurrentHashMap.newKeySet();
+    private final java.util.concurrent.atomic.AtomicLong backlog = new java.util.concurrent.atomic.AtomicLong();
+    private static final long MAX_BACKLOG = 4L << 20;
+    private static final long LEASE_TIMEOUT_SECONDS = 30;
+    private static final Map<String, List<SharedSound>> SHARED_SOUNDS = new ConcurrentHashMap<>();
+    private static final Map<Class<?>, List<Field>> URL_FIELDS = new ConcurrentHashMap<>();
+    private static volatile Thread soundThread;
     private final DownloadWindow window = new DownloadWindow();
     private long serial;
+
+    private static final class SharedSound {
+        final WeakReference<SoundInstance> ref;
+        SharedSound(SoundInstance sound) { this.ref = new WeakReference<>(sound); }
+    }
 
     static {
         IO.execute(() -> {
@@ -42,7 +65,7 @@ public final class ClientAudio {
         var session = new ClientAudio(event.getConnection());
         current = session;
         Network.receiver = (connection, packet) -> {
-            if (connection == session.connection) IO.execute(() -> session.receive(packet));
+            if (connection == session.connection && current == session) session.accept(packet);
         };
         IO.execute(() -> {
             try {
@@ -51,7 +74,17 @@ public final class ClientAudio {
                 CACHE.trim(Config.CACHE.get() * Config.MB, null);
             } catch (IOException ex) { com.mojang.logging.LogUtils.getLogger().warn("Cache cleanup failed", ex); }
         });
-        PlusSource.client = session::resolve;
+        synchronized (SHARED_SOUNDS) { SHARED_SOUNDS.clear(); }
+        EtchPlayback.clearActivePreviews();
+        PlusSource.client = new PlusSource.Resolver() {
+            @Override public URL resolve(String hash, String ext) throws IOException {
+                return session.resolve(hash, ext, null);
+            }
+            @Override public URL resolve(String hash, String ext, PlusSource.CancelToken token) throws IOException {
+                return session.resolve(hash, ext, token);
+            }
+        };
+        PlusSource.shared = ClientAudio::isShared;
     }
 
     @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut event) {
@@ -59,17 +92,186 @@ public final class ClientAudio {
         if (session == null) return;
         current = null;
         Network.receiver = (connection, packet) -> {};
+        PlusSource.shared = url -> false;
         PlusSource.client = (hash, ext) -> { throw new IOException("Disconnected"); };
+        synchronized (SHARED_SOUNDS) { SHARED_SOUNDS.clear(); }
+        EtchPlayback.clearActivePreviews();
         IO.execute(() -> List.copyOf(session.pending.values()).forEach(d -> d.fail(new IOException("Disconnected"))));
     }
 
-    private URL resolve(String hash, String ext) throws IOException {
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void playSound(PlaySoundEvent event) {
+        soundThread = Thread.currentThread();
+        SoundInstance sound = event.getSound();
+        if (!(sound instanceof AbstractOnlineSoundInstance) || EtchPlayback.isPreview(sound)) return;
+        String url = findOnlineUrl(sound);
+        if (url != null) {
+            if (PlusSource.matches(url)) share(url.toLowerCase(Locale.ROOT), sound);
+            return;
+        }
+        // Fallback if Etched changed how AbstractOnlineSoundInstance stores its URL.
+        for (String active : EtchPlayback.activePreviewUrls()) share(active, sound);
+    }
+
+    @SubscribeEvent public static void tick(TickEvent.ClientTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || SHARED_SOUNDS.isEmpty()) return;
+        soundThread = Thread.currentThread();
+        synchronized (SHARED_SOUNDS) {
+            var it = SHARED_SOUNDS.entrySet().iterator();
+            while (it.hasNext()) {
+                var list = it.next().getValue();
+                list.removeIf(entry -> {
+                    SoundInstance s = entry.ref.get();
+                    return s == null || (s instanceof net.minecraft.client.resources.sounds.TickableSoundInstance t && t.isStopped());
+                });
+                if (list.isEmpty()) it.remove();
+            }
+        }
+    }
+
+    private static void share(String url, SoundInstance sound) {
+        synchronized (SHARED_SOUNDS) {
+            var list = SHARED_SOUNDS.computeIfAbsent(url, k -> new ArrayList<>());
+            list.removeIf(entry -> {
+                SoundInstance s = entry.ref.get();
+                return s == null || (s instanceof net.minecraft.client.resources.sounds.TickableSoundInstance t && t.isStopped());
+            });
+            list.add(new SharedSound(sound));
+        }
+    }
+
+    private static boolean hasSharedSound(String url) {
+        if (url == null) return false;
+        boolean checkStopped = Thread.currentThread() == soundThread;
+        synchronized (SHARED_SOUNDS) {
+            List<SharedSound> list = SHARED_SOUNDS.get(url.toLowerCase(Locale.ROOT));
+            if (list == null) return false;
+            list.removeIf(entry -> {
+                SoundInstance s = entry.ref.get();
+                return s == null || (checkStopped && s instanceof net.minecraft.client.resources.sounds.TickableSoundInstance t && t.isStopped());
+            });
+            if (list.isEmpty()) {
+                SHARED_SOUNDS.remove(url.toLowerCase(Locale.ROOT));
+                return false;
+            }
+            return true;
+        }
+    }
+
+    private static boolean isShared(String url) {
+        return hasSharedSound(url) || EtchPlayback.hasActivePreview(url);
+    }
+
+    private static String findOnlineUrl(SoundInstance sound) {
+        var visited = Collections.newSetFromMap(new IdentityHashMap<Object, Boolean>());
+        String found = scanUrlObject(sound, AbstractOnlineSoundInstance.class, true, visited);
+        if (PlusSource.matches(found)) return found;
+        Sound inner = sound.getSound();
+        if (inner != null && inner.getClass().getName().startsWith("gg.moonflower.etched.")) {
+            String nested = scanUrlObject(inner, Sound.class, false, visited);
+            if (PlusSource.matches(nested)) return nested;
+            if (found == null) found = nested;
+        }
+        return found;
+    }
+
+    private static String scanUrlObject(Object target, Class<?> stopAt, boolean recurseSound, Set<Object> visited) {
+        if (target == null || !visited.add(target)) return null;
+        String other = null;
+        for (Field f : urlFields(target.getClass(), stopAt)) {
+            Object value;
+            try { value = f.get(target); }
+            catch (IllegalAccessException | RuntimeException ignored) { continue; }
+            if (value instanceof String s) {
+                if (PlusSource.matches(s)) return s.toLowerCase(Locale.ROOT);
+                if (other == null && isHttpUrl(s)) other = s;
+            } else if (value instanceof URL u) {
+                String s = u.toString();
+                if (PlusSource.matches(s)) return s.toLowerCase(Locale.ROOT);
+                if (other == null && isHttpUrl(s)) other = s;
+            } else if (recurseSound && value instanceof Sound s
+                    && s.getClass().getName().startsWith("gg.moonflower.etched.")) {
+                String nested = scanUrlObject(s, Sound.class, false, visited);
+                if (PlusSource.matches(nested)) return nested;
+                if (other == null) other = nested;
+            }
+        }
+        return other;
+    }
+
+    private static List<Field> urlFields(Class<?> type, Class<?> stopAt) {
+        return URL_FIELDS.computeIfAbsent(type, cls -> {
+            var found = new ArrayList<Field>();
+            for (Class<?> c = cls; c != null && c != Object.class; c = c.getSuperclass()) {
+                for (Field f : c.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) continue;
+                    Class<?> ft = f.getType();
+                    if (ft == String.class || ft == URL.class || Sound.class.isAssignableFrom(ft)) {
+                        try {
+                            f.setAccessible(true);
+                            found.add(f);
+                        } catch (RuntimeException ignored) {}
+                    }
+                }
+                if (c == stopAt) break;
+            }
+            return List.copyOf(found);
+        });
+    }
+
+    private static boolean isHttpUrl(String value) {
+        return value.startsWith("http://") || value.startsWith("https://");
+    }
+
+    private static LocalUrl.Handle openUrl(Path file) throws IOException {
+        return LocalUrl.of(file, () -> CACHE.acquire(file), () -> CACHE.release(file),
+                IO, LEASE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    private void accept(Object packet) {
+        long id, bytes = 0;
+        if (packet instanceof Network.Failure failure) id = failure.id();
+        else if (packet instanceof AudioChunk chunk) {
+            id = chunk.id();
+            bytes = chunk.bytes().length;
+        } else return;
+        if (!known.contains(id)) return;
+        if (bytes > 0 && backlog.addAndGet(bytes) > MAX_BACKLOG) {
+            backlog.addAndGet(-bytes);
+            long failed = id;
+            try {
+                IO.execute(() -> {
+                    var d = pending.get(failed);
+                    if (d != null) d.fail(new IOException("Audio receive backlog"));
+                });
+            } catch (RejectedExecutionException ignored) {}
+            return;
+        }
+        long held = bytes;
+        try {
+            IO.execute(() -> {
+                if (held > 0) backlog.addAndGet(-held);
+                receive(packet);
+            });
+        } catch (RejectedExecutionException ex) { if (held > 0) backlog.addAndGet(-held); }
+    }
+
+    private URL resolve(String hash, String ext, PlusSource.CancelToken token) throws IOException {
         String name = hash + "." + ext;
         if (!AudioFiles.NAME.matcher(name).matches()) throw new IOException("Unsupported audio format");
+        String canonical = PlusSource.url(hash, ext);
         var result = new CompletableFuture<URL>();
+        if (token != null) {
+            token.onCancel(() -> {
+                if (isShared(canonical)) return;
+                if (result.completeExceptionally(new IOException("Download cancelled")))
+                    abandon(result);
+            });
+        }
         IO.execute(() -> {
             try {
                 if (current != this) throw new IOException("Disconnected");
+                if (result.isDone()) return;
                 Path file = CACHE.dir.resolve(name);
                 for (Download d : pending.values()) {
                     if (d.file.equals(file)) {
@@ -79,12 +281,15 @@ public final class ClientAudio {
                 }
                 long capacity = Config.CACHE.get() * Config.MB;
                 if (CACHE.hit(file, capacity)) {
-                    result.complete(LocalUrl.of(file));
+                    if (result.isDone()) return;
+                    var handle = openUrl(file);
+                    if (!result.complete(handle.url())) handle.release().run();
                     return;
                 }
                 var d = new Download(++serial, hash, file, result, capacity);
                 window.enqueue(d.id);
                 pending.put(d.id, d);
+                known.add(d.id);
                 d.watch();
                 pump();
             } catch (Exception ex) { result.completeExceptionally(ex); }
@@ -94,8 +299,10 @@ public final class ClientAudio {
             abandon(result);
             Thread.currentThread().interrupt();
             throw new IOException("Interrupted waiting for audio", ex);
-        } catch (ExecutionException ex) { throw new IOException(ex.getCause().getMessage(), ex.getCause()); }
-        catch (TimeoutException ex) {
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause();
+            throw new IOException(cause == null ? "Audio download failed" : cause.getMessage(), cause);
+        } catch (TimeoutException ex) {
             abandon(result);
             throw new IOException("Audio download timed out", ex);
         }
@@ -148,9 +355,17 @@ public final class ClientAudio {
             if (d.assembly.append(chunk)) {
                 CACHE.trim(Config.CACHE.get() * Config.MB - chunk.total(), null);
                 d.assembly.publish(d.file);
-                URL url = LocalUrl.of(d.file);
+                var waiters = new ArrayList<>(d.waiters);
                 d.close(true);
-                d.waiters.forEach(w -> w.complete(url));
+                for (var w : waiters) {
+                    if (w.isDone()) continue;
+                    try {
+                        var handle = openUrl(d.file);
+                        if (!w.complete(handle.url())) handle.release().run();
+                    } catch (Exception ex) {
+                        w.completeExceptionally(ex);
+                    }
+                }
             }
         } catch (Exception ex) { d.fail(ex); }
     }
@@ -189,6 +404,7 @@ public final class ClientAudio {
 
         void close(boolean completed) {
             if (pending.remove(id)==null) return;
+            known.remove(id);
             if (!completed && window.active(id)) {
                 try { Network.cancelDownload(connection, id); }
                 catch (RuntimeException ex) {

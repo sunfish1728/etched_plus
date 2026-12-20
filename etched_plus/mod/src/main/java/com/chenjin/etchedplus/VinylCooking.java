@@ -21,6 +21,7 @@ record VinylCooking<T extends AbstractCookingRecipe>(RecipeSerializer<T> delegat
             super(r.getId(),r.getGroup(),r.category(),r.getIngredients().get(0),r.getResultItem(RegistryAccess.EMPTY),
                     r.getExperience(),r.getCookingTime());
         }
+        @Override public RecipeSerializer<?> getSerializer() { return PressAssets.HEAT_SERIALIZER.get(); }
         @Override public ItemStack assemble(Container furnace, RegistryAccess access) {
             var input=furnace.getItem(0);
             if (input.is(PressAssets.RESIN.get())) return VinylData.CLEAR.stack(PressAssets.HOT.get(),1);
@@ -33,6 +34,7 @@ record VinylCooking<T extends AbstractCookingRecipe>(RecipeSerializer<T> delegat
             super(r.getId(),r.getGroup(),r.category(),r.getIngredients().get(0),r.getResultItem(RegistryAccess.EMPTY),
                     r.getExperience(),r.getCookingTime());
         }
+        @Override public RecipeSerializer<?> getSerializer() { return PressAssets.RECYCLE_SERIALIZER.get(); }
         @Override public ItemStack assemble(Container furnace, RegistryAccess access) {
             return VinylData.body(furnace.getItem(0).getTag()).recycle().stack(getResultItem(access).getItem(),1);
         }

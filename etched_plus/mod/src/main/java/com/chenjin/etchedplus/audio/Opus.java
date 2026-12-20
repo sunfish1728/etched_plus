@@ -38,7 +38,11 @@ final class Opus extends PcmDecoder {
             coupled=h.get(20)&255;
             check(streams>0 && coupled<=streams && streams+coupled<=8,"Invalid Opus stream count");
             mapping=new short[channels];
-            for (int i=0;i<channels;i++) mapping[i]=(short)(h.get(21+i)&255);
+            for (int i=0;i<channels;i++) {
+                int m=h.get(21+i)&255;
+                check(m<streams+coupled || m==255,"Invalid Opus channel mapping");
+                mapping[i]=(short)m;
+            }
         }
     }
 
@@ -75,7 +79,8 @@ final class Opus extends PcmDecoder {
                     multi.setGain(gain);
                 }
             }
-            while (true) {
+            for (int skipped=0;;skipped++) {
+                check(skipped<64,"Too many discarded Opus packets");
                 int n=packets.next();
                 if (n<0) return 0;
                 check(n>0,"Empty Opus packet");
@@ -87,6 +92,7 @@ final class Opus extends PcmDecoder {
                 int keep=(int)Math.min(count-packets.discard,packets.endSample-decoded);
                 decoded+=count;
                 if (keep>first) return keep;
+                in.spend(32768);
                 first=0;
             }
         } catch (OpusException e) { throw new IOException("Invalid Opus stream",e); }

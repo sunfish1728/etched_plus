@@ -17,28 +17,43 @@ public final class EtchSession {
         void etchedPlus$submit(ServerPlayer player,long token);
         EtchSession etchedPlus$session();
         Optional<net.minecraft.core.BlockPos> etchedPlus$pos();
+        /** Whether the Etched Plus flow runs for this menu's player. */
+        boolean etchedPlus$etching();
     }
 
-    // Wrap only the third addSlot argument. Preserve Etched's onTake when disabled.
-    public static Slot preview(net.minecraft.world.inventory.AbstractContainerMenu menu,Slot original) {
+    // Wrap Etched's result slot (the one on its result container). Preserve the original slot when disabled.
+    // owner is the menu's player: the flow can be off for one player whose client cannot show it.
+    public static Slot preview(net.minecraft.world.inventory.AbstractContainerMenu menu,Slot original,Player owner) {
+        if (!EtchCompat.etching(owner)) return original;
         boolean etching=menu instanceof EtchingMenu;
         return new Slot(original.container,original.getContainerSlot(),original.x,original.y) {
             // Container rendering and slot hit testing use isActive. Keep getItem intact.
             @Override public boolean isActive() {
-                return !EtchLayout.hidden(Config.ETCH.get(),etching,index) && original.isActive();
+                return !EtchLayout.hidden(EtchCompat.etching(owner),etching,index) && original.isActive();
             }
-            public boolean mayPlace(ItemStack item) { return false; }
-            public boolean mayPickup(Player p) { return !Config.ETCH.get() && original.mayPickup(p); }
+            @Override public boolean mayPlace(ItemStack item) {
+                return !EtchCompat.etching(owner) && original.mayPlace(item);
+            }
+            @Override public boolean mayPickup(Player p) {
+                return !EtchCompat.etching(owner) && original.mayPickup(p);
+            }
             @Override public ItemStack remove(int amount) {
-                return Config.ETCH.get() ? ItemStack.EMPTY : super.remove(amount);
+                return EtchCompat.etching(owner) ? ItemStack.EMPTY : original.remove(amount);
             }
             @Override public Optional<ItemStack> tryRemove(int amount,int max,Player p) {
-                return Config.ETCH.get() ? Optional.empty() : super.tryRemove(amount,max,p);
+                return EtchCompat.etching(owner) ? Optional.empty() : original.tryRemove(amount,max,p);
             }
             @Override public ItemStack safeTake(int amount,int max,Player p) {
-                return Config.ETCH.get() ? ItemStack.EMPTY : super.safeTake(amount,max,p);
+                return EtchCompat.etching(owner) ? ItemStack.EMPTY : original.safeTake(amount,max,p);
             }
-            public void onTake(Player p,ItemStack stack) { original.onTake(p,stack); }
+            @Override public boolean allowModification(Player p) {
+                return !EtchCompat.etching(owner) && original.allowModification(p);
+            }
+            @Override public int getMaxStackSize() { return original.getMaxStackSize(); }
+            @Override public int getMaxStackSize(ItemStack stack) { return original.getMaxStackSize(stack); }
+            @Override public void set(ItemStack stack) { original.set(stack); }
+            @Override public void setChanged() { original.setChanged(); }
+            @Override public void onTake(Player p,ItemStack stack) { original.onTake(p,stack); }
         };
     }
 
@@ -79,7 +94,7 @@ public final class EtchSession {
 
     private ItemStack item(int i) { return menu.getSlot(i).getItem(); }
     public boolean current() {
-        return player.containerMenu==menu && ((Access)menu).etchedPlus$session()==this;
+        return player.containerMenu==menu && (Object)menu instanceof Access access && access.etchedPlus$session()==this;
     }
     public boolean matches(String input) {
         return url.equals(input==null ? "" : input) && pattern==menu.getLabelIndex()
@@ -131,18 +146,31 @@ public final class EtchSession {
         send(Stage.READY,100,Component.empty(),data);
     }
     public void submit(ServerPlayer sender,long id,String input,net.minecraft.core.BlockPos pos) {
-        if (sender!=player || token!=id || !current() || !Config.ETCH.get() || sender.isSpectator()
-                || !sender.isAlive() || !menu.stillValid(player) || !matches(input)) return;
+        if (sender!=player || !current() || !EtchCompat.etching(sender) || sender.isSpectator()
+                || !sender.isAlive() || !menu.stillValid(player)) return;
+        if (token!=id || !matches(input)) {
+            send(stage,stage==Stage.READY?100:0,Component.empty(),stage==Stage.READY?selected(item(2)):null);
+            return;
+        }
         var level=sender.serverLevel();
         var jobs=EtchJobs.get(level);
         if (jobs.busy(pos)) {
             sender.displayClientMessage(Component.translatable("etched_plus.etch.busy"),true);
+            send(stage,stage==Stage.READY?100:0,Component.translatable("etched_plus.etch.busy"),
+                    stage==Stage.READY?selected(item(2)):null);
             return;
         }
         var data=selected(item(2));
         if (!EtchRules.valid(stage,jobs.busy(pos),!disc.isEmpty() && !label.isEmpty(),
                 !item(2).isEmpty() && ItemStack.matches(item(2),produced),url,input,
-                data==null?"":data.url(),track)) return;
+                data==null?"":data.url(),track)) {
+            send(stage,stage==Stage.READY?100:0,Component.empty(),stage==Stage.READY?data:null);
+            return;
+        }
         jobs.start(level,pos,player,menu,produced.copy(),track);
+        if (current()) {
+            // start() refused without closing the menu (job cap or checkpoint failure); let the client retry.
+            send(stage,stage==Stage.READY?100:0,Component.empty(),stage==Stage.READY?data:null);
+        }
     }
 }

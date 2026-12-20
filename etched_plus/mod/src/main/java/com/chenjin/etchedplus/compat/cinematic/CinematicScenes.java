@@ -17,9 +17,15 @@ public final class CinematicScenes {
     public static void register() {
         verify();
         if (CinematicStations.registered(ETCHING))
-            AddonScenes.register(ETCHING,(pos,state,player,side)->new EtchingStation(pos,side));
+            try { AddonScenes.register(ETCHING,(pos,state,player,side)->new EtchingStation(pos,side)); }
+            catch (IllegalArgumentException | LinkageError incompatible) {
+                com.mojang.logging.LogUtils.getLogger().warn("Cinematic scene {} not registered: {}",ETCHING,incompatible.getMessage());
+            }
         if (CinematicStations.registered(ALBUM))
-            AddonScenes.register(ALBUM,(pos,state,player,side)->new AlbumJukeboxStation(pos,side));
+            try { AddonScenes.register(ALBUM,(pos,state,player,side)->new AlbumJukeboxStation(pos,side)); }
+            catch (IllegalArgumentException | LinkageError incompatible) {
+                com.mojang.logging.LogUtils.getLogger().warn("Cinematic scene {} not registered: {}",ALBUM,incompatible.getMessage());
+            }
     }
 
     // Loads and links every scene class now, so a missing or broken class fails here rather than when a

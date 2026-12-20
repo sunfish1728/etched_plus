@@ -55,7 +55,7 @@ public final class EtchPanel extends AbstractButton {
         // A different menu than the one this panel followed: an earlier status is not for it.
         // Re-initialising the same screen (for example on resize) keeps the status.
         if (panel==null || panel.screen.getMenu()!=s.getMenu()) latest=null;
-        if (Config.ETCH.get()) {
+        if (EtchCompat.etchingClient()) {
             var box=UploadClient.field(s);
             if (box!=null) event.addListener(panel=new EtchPanel(s,box));
         }
@@ -73,7 +73,13 @@ public final class EtchPanel extends AbstractButton {
         return s!=null && s.menu()==menu ? s : null;
     }
     public static void forgetLatest() { latest=null; }
-    @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) { latest=null; }
+    @SubscribeEvent public static void login(ClientPlayerNetworkEvent.LoggingIn e) {
+        com.chenjin.etchedplus.CompatNet.connected(e.getConnection());
+    }
+    @SubscribeEvent public static void logout(ClientPlayerNetworkEvent.LoggingOut e) {
+        latest=null;
+        com.chenjin.etchedplus.CompatNet.disconnected();
+    }
     static void receive(EtchNet.Status s) {
         latest=s;
         if (panel!=null && panel.screen.getMenu().containerId==s.menu()) panel.status=s;
@@ -97,7 +103,9 @@ public final class EtchPanel extends AbstractButton {
     }
 
     private String nativeError() {
-        return ((ErrorSource)(Object)screen).etchedPlus$error();
+        // EtchingScreenMixin missing: no panel is created, but never cast blindly.
+        String error=(Object)screen instanceof ErrorSource source ? source.etchedPlus$error() : null;
+        return error==null ? "" : error;
     }
 
     private String missing(Stage stage) {
@@ -107,12 +115,12 @@ public final class EtchPanel extends AbstractButton {
     }
 
     public void onPress() {
-        if (Config.ETCH.get() && missing(stage()).equals("button")) EtchNet.submit(status);
+        if (EtchCompat.etchingClient() && missing(stage()).equals("button")) EtchNet.submit(status);
     }
     protected void updateWidgetNarration(NarrationElementOutput out) { defaultButtonNarrationText(out); }
 
     protected void renderWidget(GuiGraphics g,int mx,int my,float partial) {
-        if (!Config.ETCH.get()) { active=false; return; }
+        if (!EtchCompat.etchingClient()) { active=false; return; }
         var stage=stage();
         long now=Util.getMillis();
         String next=missing(stage);

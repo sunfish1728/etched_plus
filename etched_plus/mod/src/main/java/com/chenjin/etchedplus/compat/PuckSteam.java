@@ -22,7 +22,7 @@ public final class PuckSteam {
         boolean played;
     }
     private static boolean enabled() {
-        return Config.CLIENT.isLoaded() && Config.FANCY_PARTICLES.get();
+        return Config.CLIENT.isLoaded() && Config.bool(Config.FANCY_PARTICLES);
     }
     public static BlockEntityTicker<PressEntity> register() {
         var type=ForgeRegistries.PARTICLE_TYPES.getValue(new ResourceLocation("subtle_effects","steam"));

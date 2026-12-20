@@ -54,7 +54,8 @@ final class Flac extends PcmDecoder {
 
     private int unary() throws IOException {
         int zeros=0;
-        while (bits(1)==0) check(++zeros<=1<<24,"Invalid FLAC unary code");
+        while (bits(1)==0) check(++zeros<=1<<16,"Invalid FLAC unary code");
+        in.spend(zeros/2);
         return zeros;
     }
 

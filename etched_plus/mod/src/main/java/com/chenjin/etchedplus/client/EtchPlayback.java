@@ -15,9 +15,45 @@ import net.minecraftforge.registries.ForgeRegistries;
 import java.util.*;
 
 final class EtchPlayback {
+    private static final Map<String,Set<Preview>> ACTIVE_PREVIEWS=new HashMap<>();
     private final Map<Timeline.Event,Local> loops=new HashMap<>();
     private Preview preview;
     private boolean attempted;
+    private static String canonical(String url) {
+        return PlusSource.matches(url)?url.toLowerCase(Locale.ROOT):null;
+    }
+    static boolean isPreview(SoundInstance sound) { return sound instanceof Preview; }
+    static boolean hasActivePreview(String url) {
+        if (url==null) return false;
+        synchronized (ACTIVE_PREVIEWS) {
+            Set<Preview> set=ACTIVE_PREVIEWS.get(url.toLowerCase(Locale.ROOT));
+            return set!=null && !set.isEmpty();
+        }
+    }
+    static List<String> activePreviewUrls() {
+        synchronized (ACTIVE_PREVIEWS) { return new ArrayList<>(ACTIVE_PREVIEWS.keySet()); }
+    }
+    static void clearActivePreviews() {
+        synchronized (ACTIVE_PREVIEWS) { ACTIVE_PREVIEWS.clear(); }
+    }
+    private static void trackPreview(Preview preview) {
+        if (preview.listener.url==null) return;
+        synchronized (ACTIVE_PREVIEWS) {
+            ACTIVE_PREVIEWS.computeIfAbsent(preview.listener.url,
+                    k->Collections.newSetFromMap(new IdentityHashMap<>())).add(preview);
+        }
+    }
+    private static boolean untrackPreview(Preview preview) {
+        if (preview.listener.url==null) return true;
+        synchronized (ACTIVE_PREVIEWS) {
+            Set<Preview> set=ACTIVE_PREVIEWS.get(preview.listener.url);
+            if (set!=null) {
+                set.remove(preview);
+                if (set.isEmpty()) ACTIVE_PREVIEWS.remove(preview.listener.url);
+            }
+            return !ACTIVE_PREVIEWS.containsKey(preview.listener.url);
+        }
+    }
     private static class Local extends AbstractTickableSoundInstance {
         Local(SoundEvent sound,BlockPos pos,float gain,float speed,boolean repeat) {
             super(sound,SoundSource.RECORDS,RandomSource.create());
@@ -30,8 +66,17 @@ final class EtchPlayback {
         }
         public void tick() {}
     }
-    private static final class Listener implements DownloadProgressListener {
+    private static final class Listener implements PlusSource.Cancelable {
+        final String url;
         volatile boolean ready;
+        volatile boolean cancelled;
+        Listener(String url) { this.url=url; }
+        public boolean isCancelled() { return cancelled; }
+        void cancel() {
+            if (url!=null && PlusSource.isShared(url)) return;
+            cancelled=true;
+            PlusSource.cancel(this);
+        }
         public void progressStartRequest(Component text) {}
         public void progressStartDownload(float size) {}
         public void progressStagePercentage(int percentage) {}
@@ -97,22 +142,33 @@ final class EtchPlayback {
             manager.stop(entry.getValue());
             return true;
         });
-        if (remaining<=0 || !Config.PREVIEW.get() || Config.VOLUME.get()<=0) {
+        if (remaining<=0 || !Config.bool(Config.PREVIEW) || Config.VOLUME.get()<=0) {
             stopPreview();
             return;
         }
         if (!attempted) {
             attempted=true;
-            preview=new Preview(job.track(),pos,new Listener());
-            manager.play(preview);
+            preview=new Preview(job.track(),pos,new Listener(canonical(job.track())));
+            trackPreview(preview);
+            try {
+                manager.play(preview);
+            } catch (RuntimeException ex) {
+                untrackPreview(preview);
+                preview=null;
+                throw ex;
+            }
         }
         if (preview==null || !preview.listener.ready) return;
         float gain=(float)(Config.VOLUME.get()*Math.min(1,Math.min(++fade,remaining)/10));
         preview.gain(gain);
     }
     private void stopPreview() {
-        if (preview!=null) preview.stopped=true;
-        if (preview!=null) Minecraft.getInstance().getSoundManager().stop(preview);
+        if (preview!=null) {
+            preview.stopped=true;
+            boolean last=untrackPreview(preview);
+            if (last) preview.listener.cancel();
+            Minecraft.getInstance().getSoundManager().stop(preview);
+        }
         preview=null;
     }
     void stop() {

@@ -26,6 +26,14 @@ abstract class TopStation<M extends AbstractContainerMenu> extends AddonMenuStat
     private final double eye;
     protected int hoverSlot=-1, placeSlot=-1;
     protected boolean placing;
+    private static volatile boolean broken;
+
+    private static void fail(LinkageError error) {
+        if (!broken) {
+            broken=true;
+            com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions API error during scene; disabling scene actions",error);
+        }
+    }
 
     TopStation(BlockPos pos,Direction side,Class<M> type,int inputs,double height) {
         super(pos,side,type,inputs);
@@ -72,28 +80,34 @@ abstract class TopStation<M extends AbstractContainerMenu> extends AddonMenuStat
 
     @Override public void updateCursor(boolean overInventory) {
         clearCursor();
-        var menu=menu();
-        if (overInventory || menu==null || moving() || panelCursor()) return;
-        var hit=Picking.cursorOnPlane(top.y);
-        if (hit==null || Math.abs(hit.x-top.x)>.56 || Math.abs(hit.z-top.z)>.56) return;
-        var carried=menu.getCarried();
-        int nearest=-1;
-        double best=Double.MAX_VALUE;
-        for (int i=0;i<slots();i++) {
-            if (carried.isEmpty() && (slot(i).isEmpty() || !takeable(i))) continue;
-            double d=hit.distanceToSqr(restPoint(i));
-            if (d<best) { best=d; nearest=i; }
+        if (broken) return;
+        try {
+            var menu=menu();
+            if (overInventory || menu==null || moving() || panelCursor()) return;
+            var hit=Picking.cursorOnPlane(top.y);
+            if (hit==null || Math.abs(hit.x-top.x)>.56 || Math.abs(hit.z-top.z)>.56) return;
+            var carried=menu.getCarried();
+            int nearest=-1;
+            double best=Double.MAX_VALUE;
+            for (int i=0;i<slots();i++) {
+                if (carried.isEmpty() && (slot(i).isEmpty() || !takeable(i))) continue;
+                double d=hit.distanceToSqr(restPoint(i));
+                if (d<best) { best=d; nearest=i; }
+            }
+            if (nearest<0) return;
+            if (carried.isEmpty()) {
+                if (best>.16*.16) return;
+                hoverSlot=nearest;
+                aim=restPoint(nearest);
+                return;
+            }
+            placing=true;
+            placeSlot=slotFor(carried,nearest);
+            aim=restPoint(placeSlot<0?nearest:placeSlot);
+        } catch (LinkageError error) {
+            fail(error);
+            clearCursor();
         }
-        if (nearest<0) return;
-        if (carried.isEmpty()) {
-            if (best>.16*.16) return;
-            hoverSlot=nearest;
-            aim=restPoint(nearest);
-            return;
-        }
-        placing=true;
-        placeSlot=slotFor(carried,nearest);
-        aim=restPoint(placeSlot<0?nearest:placeSlot);
     }
 
     @Override public Vec3 handTarget(Vec3 aim,Vec3 shoulder,boolean holding,double press) {
@@ -108,14 +122,19 @@ abstract class TopStation<M extends AbstractContainerMenu> extends AddonMenuStat
     }
 
     @Override protected void act(int button,boolean shift) {
-        if (panelClick(button)) return;
-        if (placing) {
-            if (placeSlot<0) { deny(); return; }
-            slotClick(placeSlot,button,false);
-            sound(SoundEvents.ITEM_FRAME_ADD_ITEM,.5f,1.1f);
-        } else if (hoverSlot>=0) {
-            slotClick(hoverSlot,0,shift);
-            sound(SoundEvents.ITEM_FRAME_REMOVE_ITEM,.5f,1.1f);
+        if (broken) return;
+        try {
+            if (panelClick(button)) return;
+            if (placing) {
+                if (placeSlot<0) { deny(); return; }
+                slotClick(placeSlot,button,false);
+                sound(SoundEvents.ITEM_FRAME_ADD_ITEM,.5f,1.1f);
+            } else if (hoverSlot>=0) {
+                slotClick(hoverSlot,0,shift);
+                sound(SoundEvents.ITEM_FRAME_REMOVE_ITEM,.5f,1.1f);
+            }
+        } catch (LinkageError error) {
+            fail(error);
         }
     }
 
@@ -125,14 +144,19 @@ abstract class TopStation<M extends AbstractContainerMenu> extends AddonMenuStat
     }
 
     @Override public void renderScene(PoseStack pose,MultiBufferSource buffers,Camera camera,int light) {
-        if (outro()) { drawLeaving(pose,buffers,camera,light); return; }
-        var eyePos=camera.getPosition();
-        var lying=ItemPlacer.lying(ItemPlacer.awayYaw(sideDirection()),0f);
-        for (int i=0;i<slots();i++) {
-            ItemStack stack=slot(i);
-            if (stack.isEmpty()) continue;
-            var at=restPoint(i).add(right().scale(denyShake())).add(0,.004+i*.0005,0);
-            ItemPlacer.drawOriented(pose,buffers,eyePos,stack,at,lying,itemScale(i)*(i==hoverSlot?1.08f:1f),light);
+        if (broken) return;
+        try {
+            if (outro()) { drawLeaving(pose,buffers,camera,light); return; }
+            var eyePos=camera.getPosition();
+            var lying=ItemPlacer.lying(ItemPlacer.awayYaw(sideDirection()),0f);
+            for (int i=0;i<slots();i++) {
+                ItemStack stack=slot(i);
+                if (stack.isEmpty()) continue;
+                var at=restPoint(i).add(right().scale(denyShake())).add(0,.004+i*.0005,0);
+                ItemPlacer.drawOriented(pose,buffers,eyePos,stack,at,lying,itemScale(i)*(i==hoverSlot?1.08f:1f),light);
+            }
+        } catch (LinkageError error) {
+            fail(error);
         }
     }
 

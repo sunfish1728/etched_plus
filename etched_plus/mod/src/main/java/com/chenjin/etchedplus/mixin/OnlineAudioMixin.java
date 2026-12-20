@@ -17,17 +17,34 @@ abstract class OnlineAudioMixin {
     @Shadow(remap=false)
     private static AudioStream getStream(AudioStream stream, Sound sound) { throw new AssertionError(); }
 
+    // Fail before Etched's probe try/catch can consume or close another player's stream.
+    @Inject(method="/^lambda\\$getStream\\$\\d+$/ desc=/^\\(Lgg\\/moonflower\\/etched\\/api\\/sound\\/AbstractOnlineSoundInstance\\$OnlineSound;ZLnet\\/minecraft\\/client\\/resources\\/sounds\\/Sound;Ljava\\/io\\/InputStream;\\)Lnet\\/minecraft\\/client\\/sounds\\/AudioStream;$/",
+            at=@At("HEAD"), remap=false, require=0)
+    private static void etchedPlus$claim(AbstractOnlineSoundInstance.OnlineSound online, boolean repeat,
+            Sound sound, InputStream raw, CallbackInfoReturnable<AudioStream> result) {
+        if (!DecodedStream.claimPlayback(raw))
+            throw new CompletionException(new IOException("Etched returned an already claimed audio stream"));
+    }
+
     // After progressStartLoading and BufferedInputStream construction, before any native probe.
-    @Inject(method="lambda$getStream$3", remap=false, cancellable=true, locals=LocalCapture.CAPTURE_FAILHARD,
+    // Etched's stream factory (lambda$getStream$3 in 3.0.4), matched by pattern + descriptor. FAILSOFT: if the
+    // locals ever differ the injection is skipped (logged) and Etched's native formats keep working.
+    @Inject(method="/^lambda\\$getStream\\$\\d+$/ desc=/^\\(Lgg\\/moonflower\\/etched\\/api\\/sound\\/AbstractOnlineSoundInstance\\$OnlineSound;ZLnet\\/minecraft\\/client\\/resources\\/sounds\\/Sound;Ljava\\/io\\/InputStream;\\)Lnet\\/minecraft\\/client\\/sounds\\/AudioStream;$/",
+            remap=false, cancellable=true, locals=LocalCapture.CAPTURE_FAILSOFT,
             at=@At(value="INVOKE", target="Ljava/io/InputStream;mark(I)V", ordinal=0, remap=false))
     private static void etchedPlus$decode(AbstractOnlineSoundInstance.OnlineSound online, boolean repeat,
             Sound sound, InputStream raw, CallbackInfoReturnable<AudioStream> result, @Coerce InputStream buffered) {
+        DecodedStream stream=null;
         try {
             PcmDecoder decoder=PcmDecoder.select(raw,buffered);
-            if (decoder!=null)
-                result.setReturnValue(getStream(new DecodedStream(raw,decoder,repeat),sound));
+            if (decoder==null) return;
+            stream=new DecodedStream(raw,decoder,repeat);
+            result.setReturnValue(getStream(stream,sound));
         } catch (IOException | RuntimeException e) {
-            try { raw.close(); } catch (IOException close) { e.addSuppressed(close); }
+            try {
+                if (stream!=null) stream.close();
+                else DecodedStream.closeUnowned(raw);
+            } catch (IOException close) { e.addSuppressed(close); }
             // Etched's handleAsync logs the cause, calls onFail and provides EmptyAudioStream.
             throw new CompletionException(e);
         }

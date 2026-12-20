@@ -5,6 +5,9 @@ import java.io.Reader;
 import java.util.*;
 
 public record Timeline(double duration,double diameter,Map<String,List<Key>> tracks,List<Event> events) {
+    private static final int MAX_KEYS=512, MAX_EVENTS=64, MAX_ID_LENGTH=128;
+    private static final double MAX_RATE=200;
+    private static final float MAX_VOLUME=4f, MIN_PITCH=0.05f, MAX_PITCH=4f;
     public record Key(double time,double value,String ease) {}
     public record Event(double t,double until,String sound,String loop_sound,String particles,
                         double rate_per_s,boolean preview_audio,boolean pop,Float volume,Float pitch) {
@@ -18,9 +21,11 @@ public record Timeline(double duration,double diameter,Map<String,List<Key>> tra
         if (!(duration>0 && duration<=3600 && diameter>0 && diameter<=32)) throw new JsonParseException("Invalid dimensions");
         var tracks=new HashMap<String,List<Key>>();
         for (var name:List.of("disc_drop_px","disc_rpm","arm_yaw_deg","arm_lift_deg","groove_progress","glow","label_alpha")) {
+            var arr=root.getAsJsonObject("tracks").getAsJsonArray(name);
+            if (arr.size()>MAX_KEYS) throw new JsonParseException("Too many keys in "+name);
             var keys=new ArrayList<Key>();
             double last=-1;
-            for (var element:root.getAsJsonObject("tracks").getAsJsonArray(name)) {
+            for (var element:arr) {
                 var a=element.getAsJsonArray();
                 var key=new Key(a.get(0).getAsDouble(),a.get(1).getAsDouble(),a.get(2).getAsString());
                 if (!(key.time>=0 && key.time>last && key.time<=duration && Double.isFinite(key.value)))
@@ -32,8 +37,37 @@ public record Timeline(double duration,double diameter,Map<String,List<Key>> tra
             if (keys.isEmpty()) throw new JsonParseException(name);
             tracks.put(name,List.copyOf(keys));
         }
-        var events=List.of(new Gson().fromJson(root.get("events"),Event[].class));
-        return new Timeline(duration,diameter,Map.copyOf(tracks),events);
+        var rawEvents=root.get("events");
+        if (rawEvents==null || !rawEvents.isJsonArray()) throw new JsonParseException("Invalid events");
+        var eventArray=rawEvents.getAsJsonArray();
+        if (eventArray.size()>MAX_EVENTS) throw new JsonParseException("Too many events");
+        var gson=new Gson();
+        var events=new ArrayList<Event>(eventArray.size());
+        for (var element:eventArray) {
+            if (!element.isJsonObject()) throw new JsonParseException("Invalid event");
+            var obj=element.getAsJsonObject();
+            var e=gson.fromJson(obj,Event.class);
+            if (e==null || !(Double.isFinite(e.t) && e.t>=0 && e.t<=duration))
+                throw new JsonParseException("Invalid event time");
+            boolean ranged=e.loop_sound!=null || e.particles!=null || e.preview_audio;
+            boolean hasUntil=obj.has("until") && !obj.get("until").isJsonNull();
+            if (ranged && (!hasUntil || !(Double.isFinite(e.until) && e.until>e.t && e.until<=duration)))
+                throw new JsonParseException("Invalid event range");
+            if (hasUntil && !(Double.isFinite(e.until) && e.until>=e.t && e.until<=duration))
+                throw new JsonParseException("Invalid event until");
+            if (!(Double.isFinite(e.rate_per_s) && e.rate_per_s>=0 && e.rate_per_s<=MAX_RATE))
+                throw new JsonParseException("Invalid event rate");
+            if (e.volume!=null && !(Float.isFinite(e.volume) && e.volume>=0f && e.volume<=MAX_VOLUME))
+                throw new JsonParseException("Invalid event volume");
+            if (e.pitch!=null && !(Float.isFinite(e.pitch) && e.pitch>=MIN_PITCH && e.pitch<=MAX_PITCH))
+                throw new JsonParseException("Invalid event pitch");
+            if (e.sound!=null && e.sound.length()>MAX_ID_LENGTH
+                    || e.loop_sound!=null && e.loop_sound.length()>MAX_ID_LENGTH
+                    || e.particles!=null && e.particles.length()>MAX_ID_LENGTH)
+                throw new JsonParseException("Invalid event id");
+            events.add(e);
+        }
+        return new Timeline(duration,diameter,Map.copyOf(tracks),List.copyOf(events));
     }
     public static double ease(String type,double u) {
         return switch(type) {

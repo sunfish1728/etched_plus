@@ -16,7 +16,7 @@ abstract class DiscRecipeMixin {
     @ModifyVariable(method="m_5787_(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V",
             at=@At("HEAD"),argsOnly=true,ordinal=0)
     private Map<ResourceLocation,JsonElement> etchedPlus$recipes(Map<ResourceLocation,JsonElement> recipes) {
-        boolean allow = Config.DISC_SMELTING.get();
+        boolean allow = Config.bool(Config.DISC_SMELTING);
         if (allow) return recipes;
         var copy = new LinkedHashMap<>(recipes);
         copy.keySet().removeIf(id -> !PressRules.keepRecipe(id.toString(),allow));

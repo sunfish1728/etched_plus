@@ -36,9 +36,12 @@ public final class PressAssets {
     }
     static {
         for (var pattern:VinylPattern.values()) if (pattern.level>0) TEMPLATES.put(pattern,item(pattern.template()));
-        RECIPES.register("smelting",()->new VinylCooking<>(RecipeSerializer.SMELTING_RECIPE,VinylCooking.Heat::new));
-        RECIPES.register("blasting",()->new VinylCooking<>(RecipeSerializer.BLASTING_RECIPE,VinylCooking.Recycle::new));
     }
+    // The cooking recipes report their own serializer so synced copies keep the dynamic NBT behaviour.
+    static final RegistryObject<VinylCooking<SmeltingRecipe>> HEAT_SERIALIZER=RECIPES.register("smelting",
+            ()->new VinylCooking<SmeltingRecipe>(RecipeSerializer.SMELTING_RECIPE,VinylCooking.Heat::new));
+    static final RegistryObject<VinylCooking<BlastingRecipe>> RECYCLE_SERIALIZER=RECIPES.register("blasting",
+            ()->new VinylCooking<BlastingRecipe>(RecipeSerializer.BLASTING_RECIPE,VinylCooking.Recycle::new));
     static ItemStack blank(ItemStack source) {
         return VinylData.blank(gg.moonflower.etched.core.registry.EtchedItems.BLANK_MUSIC_DISC.get(),source);
     }

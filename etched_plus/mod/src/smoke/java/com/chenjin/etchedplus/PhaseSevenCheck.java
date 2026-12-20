@@ -157,6 +157,7 @@ public final class PhaseSevenCheck {
         input.putString("State","PRESSING");
         input.putInt("Pumps",4);
         input.putLong("Started",1L<<34);
+        input.putInt("Version",2);
         press.load(input);
         var saved=press.saveWithoutMetadata();
         assert saved.equals(input);
@@ -279,7 +280,7 @@ public final class PhaseSevenCheck {
         assert json(DATA+"recipes/recycle").getAsJsonArray("ingredient").size()==3;
         var pellets=json(DATA+"recipes/vinyl_pellets").getAsJsonObject("result");
         assert pellets.get("count").getAsInt()==2;
-        assert pellets.getAsJsonObject("nbt").getAsJsonObject(VinylData.KEY).get("kind").getAsString().equals("black");
+        assert !pellets.has("nbt");
         assert json(DATA+"loot_tables/blocks/record_press").has("pools");
         assert json("data/minecraft/tags/blocks/mineable/pickaxe").has("values");
         for (String item:ITEMS) model("item/"+item);

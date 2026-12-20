@@ -67,6 +67,14 @@ public final class PressRules {
         if (input == Input.HOT || input == Input.COLD) return Action.WAIT;
         return pumps+1 >= required ? Action.START : Action.STEP;
     }
+    // When the press is disabled, new work is refused but already stored contents can still be taken or trimmed.
+    static Action decideWithRetrieval(State state, Input input, int pumps, int required, boolean cold, boolean enabled) {
+        if (!enabled && state != State.EMPTY) {
+            if (input == Input.TAKE) return Action.TAKE;
+            if (state == State.FLASHED && input == Input.SHEARS) return Action.TRIM;
+        }
+        return decide(state, input, pumps, required, cold, enabled);
+    }
     public static boolean keepRecipe(String id, boolean allow) {
         return allow || !id.equals("etched:blank_music_disc");
     }

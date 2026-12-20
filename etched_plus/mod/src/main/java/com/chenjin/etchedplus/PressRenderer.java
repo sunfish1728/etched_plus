@@ -75,7 +75,7 @@ public final class PressRenderer implements BlockEntityRenderer<PressEntity> {
                 var atlas=Minecraft.getInstance().getTextureAtlas(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS);
                 face(pose,buffers,light,overlay,atlas.apply(new ResourceLocation("etched_plus:etching/disc_top")),
                         data.color(),data.kind().equals("clear")?160:255);
-                for (var layer:data.layers())
+                if (EtchCompat.patterns() && com.chenjin.etchedplus.client.PatternAtlas.ready()) for (var layer:data.layers())
                     face(pose,buffers,light,overlay,com.chenjin.etchedplus.client.PatternAtlas.sprite("top",layer),layer.tint(),255);
             }
             pose.popPose();

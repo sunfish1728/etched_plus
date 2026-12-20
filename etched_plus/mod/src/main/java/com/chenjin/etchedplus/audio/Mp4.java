@@ -149,6 +149,10 @@ final class Mp4 extends PcmDecoder {
             check(chunkCount>0 && entries>0,"Empty MP4 sample tables");
             Box data=root.need(in,"mdat");
             check(data.end>data.data,"Empty mdat");
+            // Verify the last chunk offset lies inside the file (catches truncated classic MP4s cheaply).
+            chunks.seek(in,8+stride*(chunkCount-1),stride);
+            long lastChunk=in.uint(stride);
+            check(lastChunk>=data.data && lastChunk<in.length,"Truncated MP4 chunk offset");
         } else {
             Box mvex=moov.need(in,"mvex");
             for (long p=mvex.data;p<mvex.end;) {
@@ -239,6 +243,21 @@ final class Mp4 extends PcmDecoder {
         int size=(int)((flags&512)!=0 ? in.u32() : defaultSize);
         runPos=in.pos+4*Integer.bitCount(flags&0xc00);
         return size;
+    }
+
+    /** Bounded container scan for upload/import validation (does not disturb playback cursors). */
+    void validateContainer() throws IOException {
+        if (sampleCount>0 || in.length==Long.MAX_VALUE) return;
+        long savedPos=in.pos;
+        long cursor=moof!=null ? moof.end : nextMoof;
+        for (int i=0;i<64 && cursor<in.length;i++) {
+            Box next=root.find(in,"moof",cursor);
+            if (next==null) break;
+            Box data=root.find(in,"mdat",next.end);
+            check(data!=null && data.end>data.data,"Truncated MP4 fragment mdat");
+            cursor=data.end;
+        }
+        in.at(savedPos);
     }
 
     int frame() throws IOException {

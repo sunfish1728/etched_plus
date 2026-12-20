@@ -30,6 +30,9 @@ public final class EtchedPlus {
         var events = MinecraftForge.EVENT_BUS;
         events.addListener((ServerStartingEvent e) -> {
             var root = e.getServer().getWorldPath(LevelResource.ROOT).resolve("etched_plus");
+            // M14: a previous world that never reached its stop event must not keep writing next to the new one.
+            var stale = store;
+            if (stale != null) { stale.closing(); OnlineSource.stop(); UploadNetwork.stop(); Network.stop(); }
             store = new AudioStore(root.resolve("audio"));
             OnlineSource.start(store,root.resolve("tmp"));
             UploadNetwork.start(store, root.resolve("tmp"));
@@ -39,7 +42,10 @@ public final class EtchedPlus {
                 OnlineSource.cancel(e.getEntity());
         });
         events.addListener((PlayerEvent.PlayerLoggedInEvent e) -> {
-            if (e.getEntity() instanceof ServerPlayer player) UploadNetwork.login(player);
+            if (e.getEntity() instanceof ServerPlayer player) {
+                UploadNetwork.login(player);
+                CompatNet.login(player);
+            }
         });
         events.addListener((net.minecraftforge.event.TickEvent.ServerTickEvent e) -> {
             if (e.phase == net.minecraftforge.event.TickEvent.Phase.END) UploadNetwork.tick(e.getServer());
@@ -47,6 +53,7 @@ public final class EtchedPlus {
         events.addListener((ServerStoppingEvent e) -> {
             OnlineSource.stop();
             var previous = store;
+            if (previous!=null) previous.closing();
             store = null;
             Network.stop();
             UploadNetwork.stop();
@@ -56,6 +63,7 @@ public final class EtchedPlus {
         events.addListener((PlayerEvent.PlayerLoggedOutEvent e) -> {
             if (e.getEntity() instanceof ServerPlayer player) {
                 OnlineSource.cancel(player);
+                CompatNet.logout(player);
                 Network.logout(player.connection.connection);
                 UploadNetwork.logout(player.connection.connection);
             }
@@ -65,12 +73,15 @@ public final class EtchedPlus {
     private void setup(FMLCommonSetupEvent event) {
         event.enqueueWork(() -> {
             Network.register();
+            CompatNet.register();
+            // Load every mixin target now and log one line for anything that did not apply.
+            EtchCompat.report();
             SoundSourceManager.registerSource(new PlusSource());
             SoundSourceManager.registerSource(OnlineSource.INSTANCE);
             // Optional Cinematic Interactions stations; the class is only touched when the mod is present.
             if (net.minecraftforge.fml.ModList.get().isLoaded("cinematic")) {
                 try { com.chenjin.etchedplus.compat.cinematic.CinematicStations.register(); }
-                catch (LinkageError old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions API not usable",old); }
+                catch (LinkageError | RuntimeException old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions API not usable",old); }
             }
         });
     }

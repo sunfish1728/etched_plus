@@ -1,6 +1,12 @@
 package com.chenjin.etchedplus;
 
+import com.electronwill.nightconfig.core.CommentedConfig;
+import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.ForgeConfigSpec;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ModConfig;
+import net.minecraftforge.fml.event.config.ModConfigEvent;
 import java.util.List;
 
 public final class Config {
@@ -33,6 +39,7 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue PRESS_ENABLED, DISC_SMELTING;
     public static final ForgeConfigSpec.IntValue COOL, BLACK_COOL, MAX_LAYERS, PUMPS;
     static final ForgeConfigSpec COMMON;
+    private static final List<ForgeConfigSpec.BooleanValue> SERVER_BOOLS, COMMON_BOOLS, CLIENT_BOOLS;
     static {
         var b = new ForgeConfigSpec.Builder();
         b.push("upload");
@@ -60,10 +67,10 @@ public final class Config {
         QUEUED = b.comment("Server-wide waiting slots.").defineInRange("maxQueuedDownloads", 8, 0, 256);
         b.pop().push("ytdlp");
         AUTO = b.comment("Fetch yt-dlp automatically.").define("autoDownload", true);
-        PATH = b.comment("Executable path. Empty selects the managed copy.").define("path", "");
+        PATH = b.comment("Executable path (fully trusted by server operator). Empty selects the managed copy.").define("path", "");
         HOURS = b.comment("Update interval in hours.").defineInRange("autoUpdateHours", 24, 0, 8760);
         COOKIES = b.comment("Optional cookies file path.").define("cookiesFile", "");
-        EXTRA = b.comment("Extra arguments, one per element.").defineListAllowEmpty("extraArgs", List.<String>of(), String.class::isInstance);
+        EXTRA = b.comment("Extra arguments, one per element. Dangerous flags (exec, output, config, etc.) are rejected.").defineListAllowEmpty("extraArgs", List.<String>of(), String.class::isInstance);
         b.pop().push("transfer");
         CHUNK = b.comment("Maximum download payload per packet in KiB.").defineInRange("chunkSizeKB", 32, 1, 256);
         REQUESTS = b.comment("Download requests per second per connection, burst 8.").defineInRange("maxRequestsPerSecond", 4, 1, 128);
@@ -106,5 +113,59 @@ public final class Config {
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
         CLIENT = b.build();
+
+        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, AUTO, ETCH, PRESS_ENABLED);
+        COMMON_BOOLS = List.of(DISC_SMELTING);
+        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, CINEMATIC);
+    }
+
+    public static boolean bool(ForgeConfigSpec.BooleanValue value) {
+        try {
+            Boolean v = value.get();
+            return v != null ? v : value.getDefault();
+        } catch (ClassCastException ex) {
+            boolean fallback = value.getDefault();
+            LogUtils.getLogger().warn("Invalid boolean config {}, using default {}", value.getPath(), fallback);
+            return fallback;
+        }
+    }
+
+    static boolean coerceBoolean(Object raw, boolean fallback) {
+        if (raw instanceof Boolean b) return b;
+        if (raw instanceof String s) {
+            String trimmed = s.trim();
+            if (trimmed.equalsIgnoreCase("true")) return true;
+            if (trimmed.equalsIgnoreCase("false")) return false;
+        }
+        return fallback;
+    }
+
+    public static void sanitizeBooleans(CommentedConfig data, List<ForgeConfigSpec.BooleanValue> values) {
+        if (data == null) return;
+        for (var value : values) {
+            List<String> path = value.getPath();
+            Object raw = data.getRaw(path);
+            if (raw == null || raw instanceof Boolean) continue;
+            boolean coerced = coerceBoolean(raw, value.getDefault());
+            data.set(path, coerced);
+            LogUtils.getLogger().warn("Normalized non-boolean config {} ({}) to {}",
+                    path, raw.getClass().getSimpleName(), coerced);
+        }
+    }
+
+    private static void sanitize(ModConfig config) {
+        var spec = config.getSpec();
+        CommentedConfig data = config.getConfigData();
+        if (spec == SERVER) sanitizeBooleans(data, SERVER_BOOLS);
+        else if (spec == COMMON) sanitizeBooleans(data, COMMON_BOOLS);
+        else if (spec == CLIENT) sanitizeBooleans(data, CLIENT_BOOLS);
+    }
+
+    @Mod.EventBusSubscriber(modid = "etched_plus", bus = Mod.EventBusSubscriber.Bus.MOD)
+    public static final class Events {
+        @SubscribeEvent
+        public static void onLoad(ModConfigEvent.Loading event) { sanitize(event.getConfig()); }
+        @SubscribeEvent
+        public static void onReload(ModConfigEvent.Reloading event) { sanitize(event.getConfig()); }
     }
 }

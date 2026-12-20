@@ -45,6 +45,20 @@ public final class EtchNet {
     }
     public record End(ResourceLocation dimension,BlockPos pos,boolean cancelled) {}
     private record Etch(int menu,long token) {}
+    private static final java.util.Map<net.minecraft.network.Connection,Gate> GATES=
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final class Gate {
+        private long window;
+        private int count,pending;
+        synchronized boolean admit() {
+            long now=System.nanoTime();
+            if (now-window>=1_000_000_000L) { window=now; count=0; }
+            if (++count>4 || pending>=4) return false;
+            pending++;
+            return true;
+        }
+        synchronized void done() { pending--; }
+    }
     public static void submit(Status status) { channel.sendToServer(new Etch(status.menu,status.token)); }
     static void send(ServerPlayer player,Object packet) {
         channel.send(PacketDistributor.PLAYER.with(()->player),packet);
@@ -59,11 +73,21 @@ public final class EtchNet {
                 .encoder(Status::write).decoder(Status::new).consumerMainThread((p,x)->receive.accept(p)).add();
         c.messageBuilder(Etch.class,10,NetworkDirection.PLAY_TO_SERVER)
                 .encoder((p,b)->b.writeVarInt(p.menu).writeLong(p.token)).decoder(b->new Etch(b.readVarInt(),b.readLong()))
-                .consumerMainThread((p,x)->{
-                    var player=x.get().getSender();
-                    if (player!=null && player.containerMenu.containerId==p.menu
-                            && player.containerMenu instanceof EtchSession.Access access)
-                        access.etchedPlus$submit(player,p.token);
+                .consumerNetworkThread((p,x)->{
+                    // M07: per-connection rate and backlog are enforced before anything is queued for the server thread.
+                    var ctx=x.get();
+                    ctx.setPacketHandled(true);
+                    if (ctx.getSender()==null) return;
+                    var gate=GATES.computeIfAbsent(ctx.getNetworkManager(),k->new Gate());
+                    if (!gate.admit()) return;
+                    ctx.enqueueWork(()->{
+                        try {
+                            var player=ctx.getSender();
+                            if (player!=null && player.containerMenu.containerId==p.menu
+                                    && player.containerMenu instanceof EtchSession.Access access)
+                                access.etchedPlus$submit(player,p.token);
+                        } finally { gate.done(); }
+                    });
                 }).add();
         c.messageBuilder(Start.class,11,NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(Start::write).decoder(Start::new).consumerMainThread((p,x)->receive.accept(p)).add();

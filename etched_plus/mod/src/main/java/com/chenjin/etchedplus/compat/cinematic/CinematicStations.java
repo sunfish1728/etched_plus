@@ -15,12 +15,17 @@ public final class CinematicStations {
     private static void add(AddonStations.Definition definition) {
         try {
             AddonStations.register(definition);
-        } catch (IllegalArgumentException taken) {
-            // Another addon (or Etched itself) already owns this block.
+        } catch (IllegalArgumentException | LinkageError taken) {
+            // Another addon (or Etched itself) already owns this block, or the API differs.
             com.mojang.logging.LogUtils.getLogger().warn("Cinematic station {} not registered: {}",definition.id(),taken.getMessage());
         }
     }
     public static boolean registered(net.minecraft.resources.ResourceLocation id) {
-        return AddonStations.byId(id)!=null;
+        try {
+            return AddonStations.byId(id)!=null;
+        } catch (LinkageError | RuntimeException incompatible) {
+            com.mojang.logging.LogUtils.getLogger().warn("Cinematic station lookup {} failed: {}",id,incompatible.getMessage());
+            return false;
+        }
     }
 }

@@ -91,9 +91,12 @@ public abstract class PcmDecoder {
     abstract int frame() throws IOException;
 
     public int read(ByteBuffer dst) throws IOException {
+        in.beginRead();
+        int frames=0;
         int start = dst.position();
         while (dst.remaining() >= Math.min(2,channels)*2) {
             if (first == limit) {
+                if (++frames>256) break;
                 first = 0;
                 limit = frame();
                 if (limit == 0) break;

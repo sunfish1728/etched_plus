@@ -16,23 +16,32 @@ import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class OnlineSource implements SoundDownloadSource {
     static final OnlineSource INSTANCE = new OnlineSource();
+    private static final AtomicLong GENERATION = new AtomicLong();
     private static volatile Session active;
-    private record Session(YtBinary binary, OnlineDownloader downloader, ImportQueue slots, AudioStore store) {}
+    private record Session(YtBinary binary, OnlineDownloader downloader, ImportQueue slots, AudioStore store, long gen) {}
 
     static void start(AudioStore store, Path tmp) {
+        long gen = GENERATION.incrementAndGet();
         var binary = new YtBinary(FMLPaths.GAMEDIR.get().resolve("etched_plus/bin"),
-                Config.PATH.get(),Config.AUTO.get(),Config.HOURS.get());
-        active = new Session(binary,new OnlineDownloader(binary,tmp,store),new ImportQueue(Config.DOWNLOADS.get(),Config.QUEUED.get()),store);
-        if (Config.ONLINE.get()) binary.start();
+                Config.PATH.get(),Config.bool(Config.AUTO),Config.HOURS.get());
+        active = new Session(binary,new OnlineDownloader(binary,tmp,store),new ImportQueue(Config.DOWNLOADS.get(),Config.QUEUED.get()),store,gen);
+        if (Config.bool(Config.ONLINE)) binary.start();
     }
-    // Accessed only by the server thread. Workers see only their own cancellation flag.
+    // Guarded by synchronized (requests) because degraded-mode lookups may run off the server thread.
+    // Workers see only their own cancellation flag.
     private static final Map<UUID,Request> requests=new HashMap<>();
     static void stop() {
-        requests.values().forEach(r->r.flag.cancel());
-        requests.clear();
+        GENERATION.incrementAndGet();
+        List<Request> cancelled;
+        synchronized (requests) {
+            cancelled = List.copyOf(requests.values());
+            requests.clear();
+        }
+        cancelled.forEach(r->r.flag.cancel());
         var s = active;
         active = null;
         if (s!=null) { s.slots.stop(); s.downloader.close(); }
@@ -80,7 +89,7 @@ public final class OnlineSource implements SoundDownloadSource {
                 if (!current() || player.hasDisconnected() || server!=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer())
                     return -1;
                 return level==0 || player.hasPermissions(level) ? 1 : 0;
-            },server).join();
+            },server).orTimeout(10,TimeUnit.SECONDS).join();
             if (access<0) throw new Failure("cancelled");
             if (access==0) throw new Failure("denied");
         }
@@ -102,15 +111,144 @@ public final class OnlineSource implements SoundDownloadSource {
     }
     public static void cancel(Player player) {
         if (!(player instanceof ServerPlayer)) return;
-        var previous=requests.remove(player.getUUID());
+        Request previous;
+        synchronized (requests) {
+            previous=requests.remove(player.getUUID());
+        }
         if (previous!=null) previous.flag.cancel();
         var s=active;
         if (s!=null) s.slots.cancel(player.getUUID());
     }
+    private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(8,8,0,TimeUnit.SECONDS,
+            new ArrayBlockingQueue<>(16),r -> {
+                Thread t=new Thread(r,"Etched Plus URL lookup");
+                t.setDaemon(true);
+                return t;
+            });
+    private static final Map<UUID,Integer> pending=new HashMap<>();
+
+    public static synchronized <T> CompletableFuture<T> lookup(UUID owner,java.util.function.Supplier<T> task) {
+        var result=new CompletableFuture<T>();
+        if (pending.getOrDefault(owner,0)>=2)
+            return CompletableFuture.failedFuture(new IOException("Too many pending lookups"));
+        try {
+            LOOKUPS.execute(()->{
+                try {
+                    if (!result.isDone()) result.complete(task.get());
+                } catch (Throwable error) { result.completeExceptionally(error); }
+                finally {
+                    synchronized (OnlineSource.class) {
+                        pending.computeIfPresent(owner,(k,n)->n==1 ? null : n-1);
+                    }
+                }
+            });
+            pending.merge(owner,1,Integer::sum);
+        } catch (RejectedExecutionException full) { result.completeExceptionally(full); }
+        return result.orTimeout(Config.TIMEOUT.get()+15L,TimeUnit.SECONDS);
+    }
+
+    // A third-party source may ignore cancellation. Keep its permit until its actual
+    // future finishes, even after the menu has stopped waiting for it.
+    private static final Semaphore NATIVE=new Semaphore(8);
+    public static CompletableFuture<TrackData[]> nativeTracks(String input) throws IOException {
+        if (!NATIVE.tryAcquire()) throw new IOException("Audio sources busy");
+        try {
+            var future=gg.moonflower.etched.api.sound.download.SoundSourceManager.resolveTracks(input,null,Proxy.NO_PROXY);
+            future.whenComplete((value,error)->NATIVE.release());
+            return future;
+        } catch (IOException | RuntimeException | Error failure) {
+            NATIVE.release();
+            throw failure;
+        }
+    }
+
+    public static void checkDirect(String input) throws IOException {
+        URL url=new URL(input);
+        long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);
+        for (int hop=0;hop<=4;hop++) {
+            if (!Set.of("http","https").contains(url.getProtocol()) || url.getUserInfo()!=null || url.getHost().isBlank())
+                throw new IOException("Expected public HTTP(S) audio");
+            for (var ip:InetAddress.getAllByName(url.getHost())) {
+                if (ip.isAnyLocalAddress() || ip.isLoopbackAddress() || ip.isSiteLocalAddress()
+                        || ip.isLinkLocalAddress() || ip.isMulticastAddress()
+                        || (ip instanceof Inet4Address && isNonPublicV4(ip.getAddress()))
+                        || ip instanceof Inet6Address && (ip.getAddress()[0]&254)==252)
+                    throw new IOException("Non-public audio address");
+            }
+            int left=(int)TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime());
+            if (left<=0) throw new IOException("Audio lookup timed out");
+            var c=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);
+            try {
+                c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout(Math.min(left,5000));
+                c.setReadTimeout(Math.min(left,5000));
+                if (!url.getHost().equals("www.dropbox.com")) c.setRequestMethod("HEAD");
+                SoundDownloadSource.getDownloadHeaders().forEach(c::setRequestProperty);
+                int status=c.getResponseCode();
+                if (status>=200 && status<300) {
+                    verifyDirectResponse(status,c.getContentType());
+                    return;
+                }
+                String location=c.getHeaderField("Location");
+                if (status<300 || status>=400 || location==null) throw new IOException("HTTP "+status);
+                url=new URL(url,location);
+            } finally { c.disconnect(); }
+        }
+        throw new IOException("Too many redirects");
+    }
+
+    static void verifyDirectResponse(int status, String contentType) throws IOException {
+        if (status==204) throw new IOException("HTTP 204");
+        if (contentType==null) return;
+        int semi=contentType.indexOf(';');
+        String mime=(semi>=0 ? contentType.substring(0,semi) : contentType).trim().toLowerCase(Locale.ROOT);
+        if (mime.equals("text/html") || mime.equals("application/xhtml+xml"))
+            throw new IOException("Unsupported content type: "+contentType);
+    }
+
+    private static boolean isNonPublicV4(byte[] b) {
+        int a = b[0] & 0xFF, c = b[1] & 0xFF;
+        return a == 0 || (a == 100 && (c & 0xC0) == 64);
+    }
+
+    public static boolean isManagedUrl(String url) {
+        return INSTANCE.isValidUrl(url) || PlusSource.matches(url);
+    }
+
+    public static CompletableFuture<TrackData[]> resolveManagedDirect(Player player, String input) {
+        if (PlusSource.matches(input)) {
+            return lookup(player.getUUID(), () -> {
+                try {
+                    return new PlusSource().resolveTracks(input, null, Proxy.NO_PROXY).toArray(TrackData[]::new);
+                } catch (IOException ex) { throw new CompletionException(ex); }
+            });
+        }
+        Request request = player instanceof ServerPlayer sp ? begin(sp, null) : null;
+        var future = lookup(player.getUUID(), () -> {
+            try {
+                return INSTANCE.resolveTracks(input, request, Proxy.NO_PROXY).toArray(TrackData[]::new);
+            } catch (IOException ex) { throw new CompletionException(ex); }
+            finally { if (request != null) finish(request); }
+        });
+        if (request != null && future.isDone()) finish(request);
+        return future;
+    }
+
+    private static void finish(Request request) {
+        synchronized (requests) {
+            requests.remove(request.owner, request);
+        }
+    }
+
     public static Request begin(ServerPlayer player,EtchSession session) {
-        cancel(player);
         var request=new Request(player,session);
-        requests.put(request.owner,request);
+        Request previous;
+        synchronized (requests) {
+            previous=requests.put(request.owner,request);
+        }
+        if (previous!=null) previous.flag.cancel();
+        var s=active;
+        if (s!=null) s.slots.cancel(request.owner);
         return request;
     }
 
@@ -133,8 +271,8 @@ public final class OnlineSource implements SoundDownloadSource {
     }
 
     private static void authorize(Session s, OnlineLink link, Request request) throws Failure {
-        if (s==null || active!=s || link==null || !Config.ONLINE.get()
-                || !(link.youtube()?Config.YOUTUBE:Config.BILI).get()) throw new Failure("disabled");
+        if (s==null || active!=s || s.gen!=GENERATION.get() || link==null || !Config.bool(Config.ONLINE)
+                || !Config.bool(link.youtube()?Config.YOUTUBE:Config.BILI)) throw new Failure("disabled");
         int level=Config.ONLINE_LEVEL.get();
         if (request!=null) request.authorize(level);
         else if (level>0) throw new Failure("denied");
@@ -159,7 +297,8 @@ public final class OnlineSource implements SoundDownloadSource {
                 ticket.remaining();
                 if (cached!=null) return track(cached,link.id(),listener);
                 var options = new OnlineDownloader.Options(Config.MINUTES.get(),timeout,
-                        Config.STORAGE.get()*Config.MB,Config.COOKIES.get(),List.copyOf(Config.EXTRA.get()));
+                        Config.STORAGE.get()*Config.MB,Config.COOKIES.get(),List.copyOf(Config.EXTRA.get()),
+                        request==null ? null : request.owner,(long)Config.QUOTA.get()*Config.MB);
                 var target = OnlineDownloader.expand(link,ticket);
                 var e = s.downloader.download(target,options,new OnlineDownloader.Progress() {
                     public void stage(String key) {
@@ -172,6 +311,7 @@ public final class OnlineSource implements SoundDownloadSource {
                     }
                 },ticket);
                 ticket.remaining();
+                authorize(s,link,request);
                 if (!link.equals(target)) s.store.alias(e.hash(),target.id(),link.id()).join();
                 return track(e,target.id(),listener);
             }

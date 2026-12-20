@@ -34,10 +34,17 @@ import java.util.Locale;
 final class EtchingStation extends TopStation<EtchingMenu> {
     private static final ResourceLocation GUI=new ResourceLocation("etched_plus","textures/gui/etching.png");
     private static final int W=176, H=76, PATTERNS=6;
-    private enum Target { NONE, URL, PATTERN, ETCH }
+    private static final long SUBMIT_TIMEOUT_MS=3000L;
+    private enum Target { NONE, URL, PATTERN, ETCH, UPLOAD }
 
+    // Upload button (next to the link box). The file dialog runs on UploadClient's worker thread.
+    private boolean ended;
+    private net.minecraft.network.chat.Component shownUploadFailure=com.chenjin.etchedplus.client.UploadClient.failure();
+    private String uploadFailedAt;
     private String url="";
     private boolean submitted;
+    private long submittedAt;
+    private EtchNet.Status submittedStatus;
     private Target target=Target.NONE;
     private int hoverPattern=-1;
     private int panelX=-1000, panelY=-1000;
@@ -49,8 +56,8 @@ final class EtchingStation extends TopStation<EtchingMenu> {
     }
 
     // With the Etched Plus flow off, Etched's own result slot is taken by hand like the inputs.
-    @Override protected int slots() { return Config.ETCH.get() ? 2 : 3; }
-    @Override protected boolean takeable(int slot) { return slot<2 || !Config.ETCH.get(); }
+    @Override protected int slots() { return com.chenjin.etchedplus.EtchCompat.etchingClient() ? 2 : 3; }
+    @Override protected boolean takeable(int slot) { return slot<2 || !com.chenjin.etchedplus.EtchCompat.etchingClient(); }
     @Override protected Vec3 restPoint(int slot) {
         return switch (slot) {
             case 0 -> top.add(right().scale(-.17)).add(forward().scale(.02));
@@ -66,7 +73,54 @@ final class EtchingStation extends TopStation<EtchingMenu> {
         var menu=menu();
         return menu==null ? null : EtchPanel.latest(menu.containerId);
     }
+    // Upload failure that still applies to the current link text (cleared once the link changes).
+    private net.minecraft.network.chat.Component uploadFailure() {
+        var f=com.chenjin.etchedplus.client.UploadClient.failure();
+        if (f!=shownUploadFailure) { shownUploadFailure=f; uploadFailedAt=url; }
+        return f!=null && url.equals(uploadFailedAt) ? f : null;
+    }
+    private boolean uploading() { return com.chenjin.etchedplus.client.UploadClient.uploadPercent()!=-1; }
+    private boolean downloading() {
+        var status=status();
+        if (status==null || !status.url().equals(url)) return false;
+        var s=status.stage();
+        return s==Stage.QUEUED || s==Stage.DOWNLOADING || s==Stage.VERIFYING;
+    }
+    private void refreshSubmitted() {
+        if (!submitted) return;
+        var current=status();
+        if (Util.getMillis()-submittedAt>=SUBMIT_TIMEOUT_MS
+                || current!=null && current!=submittedStatus) {
+            submitted=false;
+            submittedStatus=null;
+        }
+    }
+    // Same rule as the screen button: usable when the server allows uploads; while one runs it cancels.
+    // Not while an etch was submitted or a download of the current link is in progress.
+    private boolean uploadActive() {
+        refreshSubmitted();
+        if (submitted) return false;
+        if (uploading()) return true;
+        return com.chenjin.etchedplus.client.UploadClient.available() && !downloading();
+    }
+    private void pressUpload() {
+        if (!uploadActive()) { deny(); return; }
+        sound(SoundEvents.UI_BUTTON_CLICK.value(),.4f,1f);
+        if (uploading()) { com.chenjin.etchedplus.client.UploadClient.cancelCurrent(); return; }
+        uploadFailedAt=null;
+        var startedMenu=menu();
+        // Client thread; the native dialog is opened by UploadClient's own worker thread.
+        com.chenjin.etchedplus.client.UploadClient.start(link -> {
+            if (ended || menu()!=startedMenu) return false; // scene or menu changed: print link in chat instead
+            setUrl(link);
+            return true;
+        });
+    }
+
     private Stage stage() {
+        int up=com.chenjin.etchedplus.client.UploadClient.uploadPercent();
+        if (up!=-1) return up==100 || up==-2 ? Stage.VERIFYING : Stage.DOWNLOADING;
+        if (uploadFailure()!=null) return Stage.FAILED;
         var status=status();
         if (status!=null && status.url().equals(url) && status.stage()!=Stage.IDLE) return status.stage();
         if (url.isBlank()) return Stage.IDLE;
@@ -78,7 +132,8 @@ final class EtchingStation extends TopStation<EtchingMenu> {
         return EtchLayout.reason(!url.isBlank(),!slot(0).isEmpty(),!slot(1).isEmpty(),stage==Stage.READY,result);
     }
     private boolean canEtch() {
-        return Config.ETCH.get() && !submitted && missing(stage()).equals("button") && status()!=null;
+        refreshSubmitted();
+        return com.chenjin.etchedplus.EtchCompat.etchingClient() && !submitted && missing(stage()).equals("button") && status()!=null;
     }
 
     private void setUrl(String value) {
@@ -99,7 +154,8 @@ final class EtchingStation extends TopStation<EtchingMenu> {
         hoverPattern=-1;
         var m=Picking.mouseGui();
         if (!in(m,panelX,panelY,W,H)) return false;
-        if (in(m,panelX+4,panelY+14,W-8,14)) target=Target.URL;
+        if (in(m,panelX+W-20,panelY+12,16,16)) target=Target.UPLOAD;
+        else if (in(m,panelX+4,panelY+14,W-28,14)) target=Target.URL;
         else if (in(m,panelX+W-58,panelY+54,54,18)) target=Target.ETCH;
         else for (int i=0;i<PATTERNS;i++) if (in(m,patternX(i),panelY+55,16,16)) { target=Target.PATTERN; hoverPattern=i; }
         return true;
@@ -119,6 +175,7 @@ final class EtchingStation extends TopStation<EtchingMenu> {
                 sound(SoundEvents.UI_BUTTON_CLICK.value(),.3f,1.2f);
                 SceneScreen.edit(url,32767,this::setUrl);
             }
+            case UPLOAD -> pressUpload();
             case PATTERN -> {
                 if (menu!=null && mc.gameMode!=null && hoverPattern>=0 && menu.getLabelIndex()!=hoverPattern) {
                     // Same button id Etched's screen sends; the server keeps the finished lookup (phase 8b).
@@ -128,10 +185,13 @@ final class EtchingStation extends TopStation<EtchingMenu> {
             }
             case ETCH -> {
                 if (canEtch()) {
+                    var current=status();
                     submitted=true;
+                    submittedAt=Util.getMillis();
+                    submittedStatus=current;
                     // The server checks it, takes the inputs and closes the menu, which ends the scene;
                     // the player then watches the in-world etching animation.
-                    EtchNet.submit(status());
+                    EtchNet.submit(current);
                     sound(SoundEvents.UI_BUTTON_CLICK.value(),.4f,.9f);
                 } else deny();
             }
@@ -163,11 +223,19 @@ final class EtchingStation extends TopStation<EtchingMenu> {
 
         // Link box
         boolean editing=SceneScreen.editing()!=null;
-        g.fill(x+4,y+14,x+W-4,y+28,(target==Target.URL?0x40ffffff:0x30000000)&0x00ffffff|((Math.round(presence*.8f*255))<<24));
+        g.fill(x+4,y+14,x+W-24,y+28,(target==Target.URL?0x40ffffff:0x30000000)&0x00ffffff|((Math.round(presence*.8f*255))<<24));
         String line=url.isBlank()?Component.translatable("etched_plus.cinematic.url").getString():url;
         if (editing) line=SceneScreen.editing();
-        line=font.plainSubstrByWidth(line,W-14);
+        line=font.plainSubstrByWidth(line,W-34);
         g.drawString(font,line,x+7,y+17,a|(url.isBlank()&&!editing?0x9a8f80:0xffffff),false);
+
+        // Upload button (same sprite as the screen's compact button; becomes "cancel" while uploading)
+        boolean upActive=uploadActive();
+        RenderSystem.enableBlend();
+        g.setColor(1,1,1,presence);
+        g.blit(GUI,x+W-20,y+12,56,!upActive?32:target==Target.UPLOAD?16:0,16,16,128,128);
+        g.setColor(1,1,1,1);
+        RenderSystem.disableBlend();
 
         // Status strip, same wording as the screen panel
         var stage=stage();
@@ -175,7 +243,11 @@ final class EtchingStation extends TopStation<EtchingMenu> {
         var shown=EtchLayout.displayStage(stage,hint);
         var status=status();
         String key=shown==Stage.IDLE && !url.isBlank() ? hint : shown.name().toLowerCase(Locale.ROOT);
-        int value=status==null?0:status.value();
+        int up=com.chenjin.etchedplus.client.UploadClient.uploadPercent();
+        int value=up>=0?up:status==null?0:status.value();
+        if (up!=-1 && shown==Stage.DOWNLOADING) key="uploading";
+        var upFail=uploadFailure();
+        if (up==-1 && upFail!=null) status=null; // an upload failure replaces any lookup status
         String text=msg(key,value).getString();
         int color=0xffe1af;
         if (shown==Stage.READY && status!=null) {
@@ -185,7 +257,8 @@ final class EtchingStation extends TopStation<EtchingMenu> {
                     +msg(status.source().name().toLowerCase(Locale.ROOT)).getString()+")";
             color=0x9fffc5;
         } else if (shown==Stage.FAILED) {
-            if (status!=null && !status.reason().getString().isBlank()) text=status.reason().getString();
+            if (upFail!=null && !upFail.getString().isBlank()) text=upFail.getString();
+            else if (status!=null && !status.reason().getString().isBlank()) text=status.reason().getString();
             color=0xff9090;
         }
         text=text.replace('\n',' ').replace('\r',' ');
@@ -229,8 +302,14 @@ final class EtchingStation extends TopStation<EtchingMenu> {
             RenderSystem.disableBlend();
         }
 
+        if (target==Target.UPLOAD) {
+            String tip=Component.translatable(uploading()?"etched_plus.upload.cancel"
+                    :upActive?"etched_plus.upload.title":"etched_plus.upload.disabled").getString();
+            g.drawString(font,tip,x+4,y+H+3,a|0xd0d0d0,true);
+        }
+
         // Etch button (same sprite as the screen panel)
-        if (Config.ETCH.get()) {
+        if (com.chenjin.etchedplus.EtchCompat.etchingClient()) {
             boolean active=canEtch();
             int bx=x+W-58, by=y+54;
             int frame=!active?0:target==Target.ETCH?2:1;
@@ -251,6 +330,9 @@ final class EtchingStation extends TopStation<EtchingMenu> {
 
     @Override public void onEnd() {
         super.onEnd();
+        ended=true;
+        submitted=false;
+        submittedStatus=null;
         target=Target.NONE;
         EtchPanel.forgetLatest();
     }

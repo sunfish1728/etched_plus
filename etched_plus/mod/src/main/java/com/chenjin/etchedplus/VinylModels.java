@@ -37,13 +37,16 @@ public final class VinylModels {
         event.enqueueWork(()->{
             var mods=net.minecraftforge.fml.ModList.get();
             if (mods.isLoaded("sodiumdynamiclights"))
-                com.chenjin.etchedplus.compat.PuckLights.register();
+                try { com.chenjin.etchedplus.compat.PuckLights.register(); }
+                catch (LinkageError | RuntimeException failure) {
+                    com.mojang.logging.LogUtils.getLogger().warn("Dynamic lights integration unavailable",failure);
+                }
             if (mods.isLoaded("subtle_effects"))
                 RecordPress.steamTicker=com.chenjin.etchedplus.compat.PuckSteam.register();
             // Common setup registered the station definitions first; scenes follow the client config.
-            if (mods.isLoaded("cinematic") && (!Config.CLIENT.isLoaded() || Config.CINEMATIC.get())) {
+            if (mods.isLoaded("cinematic") && (!Config.CLIENT.isLoaded() || Config.bool(Config.CINEMATIC))) {
                 try { com.chenjin.etchedplus.compat.cinematic.CinematicScenes.register(); }
-                catch (LinkageError old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions scenes not usable",old); }
+                catch (LinkageError | RuntimeException old) { com.mojang.logging.LogUtils.getLogger().warn("Cinematic Interactions scenes not usable",old); }
             }
             for (var item:List.of(HOT,COLD,ROUGH))
                 ItemProperties.register(item.get(),KIND,(stack,level,entity,seed)->
@@ -97,8 +100,12 @@ public final class VinylModels {
                             selected=discs.get(pattern<discs.size()?pattern:0);
                         }
                         var layers=VinylData.body(stack.getTag()).layers();
-                        if (selected==null || layers.isEmpty()) return selected;
-                        return cache.computeIfAbsent(new Signature(selected,layers),s->new Painted(s,shape));
+                        // Pattern sprites only exist when PatternAtlasMixin applied and generated them; otherwise show the plain disc.
+                        if (selected==null || layers.isEmpty() || !EtchCompat.patterns() || !PatternAtlas.ready()) return selected;
+                        return cache.computeIfAbsent(new Signature(selected,layers),s->{
+                            try { return new Painted(s,shape); }
+                            catch (RuntimeException ex) { return s.model(); }
+                        });
                     }
                 };
                 @Override public ItemOverrides getOverrides() { return overrides; }
@@ -125,6 +132,7 @@ public final class VinylModels {
                     if (q.getTintIndex()>0 || q.getDirection().getAxis()!=Direction.Axis.Z) continue;
                     var vertices=q.getVertices().clone();
                     var old=q.getSprite();
+                    if (old==null || old.getU1()==old.getU0() || old.getV1()==old.getV0()) continue;
                     for (int k=0;k<vertices.length;k+=vertices.length/4) {
                         float u=Float.intBitsToFloat(vertices[k+4]),v=Float.intBitsToFloat(vertices[k+5]);
                         vertices[k+4]=Float.floatToRawIntBits(sprite.getU(16*(u-old.getU0())/(old.getU1()-old.getU0())));

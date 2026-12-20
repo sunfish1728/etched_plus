@@ -30,14 +30,31 @@ public final class AudioFormatSniffer {
     /** Consumes the stream. Use Path for MP4 with trailing metadata. */
     public static Result sniff(InputStream input) {
         try {
-            var d = parse(new Source(input));
+            var source = new Source(input);
+            var d = parse(source);
+            if (d.format != M4A_HE_AAC && d.format.builtin()) probeDecode(d);
             return new Result(d.format,d.format==M4A_HE_AAC ? "HE-AAC (SBR/PS) is unsupported" : "OK",
                     d.rate,d.channels,d.durationMs);
         } catch (IOException | RuntimeException e) { return failure(e); }
     }
 
+    // Bounded decode probe (L03): decode one frame and verify container bounds so truncated/corrupt files
+    // and invalid codec configs (e.g. bad Opus channel mapping) fail at upload/import instead of playback.
+    private static void probeDecode(PcmDecoder d) throws IOException {
+        d.in.beginRead();
+        if (d instanceof Mp4 mp4) mp4.validateContainer();
+        int produced = d.frame();
+        check(produced > 0, "Corrupt audio: first frame produced no samples");
+    }
+
     private static Result failure(Exception e) {
-        return new Result(UNSUPPORTED,"Invalid or unsupported audio: "+e.getMessage(),0,0,-1);
+        String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        if (e instanceof EOFException || msg.startsWith("Truncated") || msg.startsWith("Corrupt")
+                || msg.startsWith("Bad") || msg.startsWith("Short"))
+            return new Result(UNSUPPORTED, "Corrupt or truncated audio (unsupported): " + msg, 0, 0, -1);
+        if (msg.startsWith("Unknown"))
+            return new Result(UNSUPPORTED, "Unknown or unsupported audio: " + msg, 0, 0, -1);
+        return new Result(UNSUPPORTED, "Invalid or unsupported audio: " + msg, 0, 0, -1);
     }
 
     static PcmDecoder header(Source s, Format f, int rate, int channels) throws IOException {

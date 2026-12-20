@@ -11,7 +11,7 @@ final class Uploads {
     record Policy(boolean enabled, int level, long max, List<String> formats, long quota,
                   int cooldown, long capacity, int concurrent) {
         static Policy read() {
-            return new Policy(Config.ENABLED.get(), Config.LEVEL.get(),
+            return new Policy(Config.bool(Config.ENABLED), Config.LEVEL.get(),
                     Math.min(AudioFiles.MAX, Config.MAX_FILE.get() * Config.MB),
                     List.copyOf(Config.FORMATS.get().stream().distinct().limit(128).toList()),
                     Config.QUOTA.get() * Config.MB, Config.COOLDOWN.get(),
@@ -20,7 +20,11 @@ final class Uploads {
     }
 
     record Session(long id, String name, String artist, String hash, long size,
-                   AudioChunk.Assembly data, Object owner) {}
+                   AudioChunk.Assembly data, Object owner, long begun) {
+        // M09: whole-upload deadline on top of the 60 s idle timeout, so a trickle cannot hold a slot.
+        // Allows a 16 KiB/s floor, at least 2 minutes, at most 30 minutes.
+        long deadline() { return Math.min(1_800_000L, Math.max(120_000L, size * 1000L / (16 * 1024))); }
+    }
     private final Map<UUID, Session> active = new HashMap<>();
     private final Map<UUID, Long> progress = new HashMap<>(), starts = new HashMap<>();
     private final AudioStore store;
@@ -75,8 +79,11 @@ final class Uploads {
         if (last != null) check(now - last >= p.cooldown * 1000L,
                 "Upload cooldown: " + (p.cooldown - (now-last)/1000) + " s");
         capacity(player, size, p);
-        var data = new AudioChunk.Assembly(tmp, id, hash, size);
-        active.put(player, new Session(id, name, artist, hash, size, data, owner));
+        store.reserve(size,p.capacity,false);
+        AudioChunk.Assembly data;
+        try { data = new AudioChunk.Assembly(tmp, id, hash, size); }
+        catch (IOException | RuntimeException failure) { store.release(size); throw failure; }
+        active.put(player, new Session(id, name, artist, hash, size, data, owner, now));
         starts.put(player, now);
         progress.put(player, now);
         return null;
@@ -93,7 +100,7 @@ final class Uploads {
         check(s != null, "No upload");
         boolean keep = false;
         try {
-            check(now - progress.get(player) < 60000, "Upload timed out");
+            check(now - progress.get(player) < 60000 && now - s.begun < s.deadline(), "Upload timed out");
             check(chunk.total() == s.size && chunk.bytes().length <= Network.UPLOAD_BYTES, "Invalid chunk size");
             check(p.enabled && level >= p.level && s.size <= p.max, "Upload policy changed");
             if (!s.data.append(chunk)) {
@@ -128,6 +135,7 @@ final class Uploads {
         Session s = session(owner, player);
         if (s == null) return;
         active.remove(player);
+        store.release(s.size);
         progress.remove(player);
         try { s.data.close(); }
         catch (IOException ex) { LogUtils.getLogger().warn("Upload cleanup failed", ex); }
@@ -140,8 +148,8 @@ final class Uploads {
     List<Session> expire(long now) {
         var removed = new ArrayList<Session>();
         for (UUID player : List.copyOf(active.keySet())) {
-            if (now - progress.get(player) < 60000) continue;
             Session s = active.get(player);
+            if (now - progress.get(player) < 60000 && now - s.begun < s.deadline()) continue;
             removed.add(s);
             cancel(s.owner, player);
         }

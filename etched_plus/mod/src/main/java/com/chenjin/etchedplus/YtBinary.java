@@ -7,7 +7,6 @@ import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
-import static java.nio.file.StandardCopyOption.*;
 
 final class YtBinary implements AutoCloseable {
     private static final String BASE = "https://github.com/yt-dlp/yt-dlp/releases/";
@@ -144,7 +143,7 @@ final class YtBinary implements AutoCloseable {
                     verify(tmp,expected);
                     if (!name.endsWith(".exe") && !tmp.toFile().setExecutable(true,true)) throw new IOException("chmod failed");
                     if (closed) return;
-                    Files.move(tmp,target,ATOMIC_MOVE,REPLACE_EXISTING);
+                    AudioFiles.publish(tmp,target);
                 } finally { Files.deleteIfExists(tmp); }
             }
             file = target; sha = expected; tag = release;
@@ -165,14 +164,19 @@ final class YtBinary implements AutoCloseable {
     String fetch(String name, OutputStream out, long left) throws IOException {
         URI uri = URI.create(BASE+"latest/download/"+name);
         String release = null;
+        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
         for (int i=0;i<6 && !closed;i++) {
+            long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime());
+            if (remainingMs<=0) throw new IOException("Release transfer timed out");
             if (!"https".equals(uri.getScheme()) || !Set.of("github.com","release-assets.githubusercontent.com",
                     "objects.githubusercontent.com","github-releases.githubusercontent.com").contains(uri.getHost()))
                 throw new IOException("Unexpected release redirect");
             var c = (HttpURLConnection)uri.toURL().openConnection();
             connection = c;
             try {
-                c.setConnectTimeout(15000); c.setReadTimeout(30000); c.setInstanceFollowRedirects(false);
+                c.setConnectTimeout((int)Math.min(15000,remainingMs));
+                c.setReadTimeout((int)Math.min(30000,remainingMs));
+                c.setInstanceFollowRedirects(false);
                 int code = c.getResponseCode();
                 if (code>=300 && code<400) {
                     uri = uri.resolve(c.getHeaderField("Location"));
@@ -186,7 +190,8 @@ final class YtBinary implements AutoCloseable {
                 try (var in = c.getInputStream()) {
                     byte[] block = new byte[65536];
                     for (int n;(n=in.read(block))!=-1;) {
-                        if (closed || (left-=n)<0) throw new IOException("Release transfer aborted");
+                        if (closed || System.nanoTime()>=deadline || (left-=n)<0)
+                            throw new IOException("Release transfer aborted");
                         out.write(block,0,n);
                     }
                 }

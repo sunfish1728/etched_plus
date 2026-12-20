@@ -1,9 +1,11 @@
 package com.chenjin.etchedplus;
 
 import java.io.*;
+import java.nio.channels.*;
 import java.nio.file.*;
 import java.security.*;
 import java.util.HexFormat;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 public final class AudioFiles {
@@ -14,11 +16,44 @@ public final class AudioFiles {
         clean(dir, Pattern.compile("transfer-[A-Za-z0-9_-]+[.]part"));
     }
 
+    /** True when dir itself is a symlink or NTFS junction (without flagging OS parent links like /var). */
+    static boolean isRedirectedDir(Path dir) throws IOException {
+        if (Files.isSymbolicLink(dir)) return true;
+        Path abs = dir.toAbsolutePath().normalize();
+        Path parent = abs.getParent();
+        if (parent == null) return false;
+        return !parent.toRealPath().resolve(abs.getFileName()).equals(dir.toRealPath());
+    }
+
     static void clean(Path dir, Pattern pattern) throws IOException {
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) return;
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS) || isRedirectedDir(dir)) return;
+        Path realDir = dir.toRealPath();
         try (var files = Files.newDirectoryStream(dir)) {
-            for (Path p : files) if (pattern.matcher(p.getFileName().toString()).matches()
-                    && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(p);
+            for (Path p : files) {
+                if (!pattern.matcher(p.getFileName().toString()).matches()
+                        || !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) continue;
+                Path realChild = p.toRealPath(LinkOption.NOFOLLOW_LINKS);
+                if (!realDir.equals(realChild.getParent())) continue;
+                Files.deleteIfExists(p);
+            }
+        }
+    }
+
+    /** Open a regular file once, verifying no symlink, directory containment, and exact size on the same handle. */
+    static InputStream openVerified(Path expectedRealDir, Path file, long expectedSize) throws IOException {
+        if (expectedRealDir == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException("Audio unavailable");
+        Path realFile = file.toRealPath(LinkOption.NOFOLLOW_LINKS);
+        if (!expectedRealDir.equals(realFile.getParent()))
+            throw new IOException("Audio path escaped store directory");
+        var channel = Files.newByteChannel(realFile, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
+        try {
+            if (expectedSize >= 0 && channel.size() != expectedSize)
+                throw new IOException("Audio size mismatch");
+            return Channels.newInputStream(channel);
+        } catch (IOException | RuntimeException ex) {
+            try { channel.close(); } catch (IOException close) { ex.addSuppressed(close); }
+            throw ex;
         }
     }
 
@@ -39,8 +74,22 @@ public final class AudioFiles {
         return HexFormat.of().formatHex(digest.digest());
     }
 
+    /** Best-effort fsync of a file before it becomes visible under its final name. */
+    public static void force(Path file) {
+        try (var channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.WRITE)) { channel.force(true); }
+        catch (IOException | RuntimeException ignored) {}
+    }
+
+    /** Best-effort directory sync so renames survive a power cut. Unsupported on Windows; ignored there. */
+    public static void forceDirectory(Path dir) {
+        try (var channel = java.nio.channels.FileChannel.open(dir, StandardOpenOption.READ)) { channel.force(true); }
+        catch (IOException | RuntimeException ignored) {}
+    }
+
     public static void publish(Path from, Path to) throws IOException {
+        force(from);
         try { Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING); }
         catch (AtomicMoveNotSupportedException e) { Files.move(from, to, StandardCopyOption.REPLACE_EXISTING); }
+        if (to.getParent() != null) forceDirectory(to.getParent());
     }
 }

@@ -1,6 +1,7 @@
 package com.chenjin.etchedplus;
 
 import net.minecraft.network.Connection;
+import net.minecraft.network.PacketSendListener;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraftforge.network.*;
 import net.minecraftforge.network.simple.SimpleChannel;
@@ -9,6 +10,7 @@ import java.io.*;
 import java.nio.file.Files;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 
 public final class Network {
@@ -29,52 +31,37 @@ public final class Network {
         CHANNEL.messageBuilder(Request.class, 0, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((p,b) -> { b.writeLong(p.id); b.writeUtf(p.hash, 64); b.writeLong(p.capacity); })
                 .decoder(b -> new Request(b.readLong(), b.readUtf(64), b.readLong()))
-                .consumerMainThread((p,ctx) -> {
+                .consumerNetworkThread((p,ctx) -> {
+                    // M07: cheap per-connection checks run here, so a flood never reaches the server thread queue.
                     var context = ctx.get();
+                    context.setPacketHandled(true);
                     var connection = context.getNetworkManager();
-                    var store = EtchedPlus.store;
                     if (context.getSender() == null || !present(connection)) return;
                     var lane = LANES.computeIfAbsent(connection, c -> new Lane(c, IO, TRANSFERS, TimeUnit.MINUTES.toNanos(30)));
-                    if (!lane.bucket.take(System.nanoTime(),Config.REQUESTS.get())) {
-                        send(connection,new Failure(p.id,"Too many audio requests"));
+                    if (!lane.takeRequest(Config.REQUESTS.get())) {
+                        if (lane.mayWarn()) send(connection,new Failure(p.id,"Too many audio requests"));
                         return;
                     }
-                    if (p.capacity <= 0 || store == null || !AudioFiles.HASH.matcher(p.hash).matches()) {
-                        send(connection, new Failure(p.id, "Invalid request or server stopping"));
-                        return;
-                    }
-                    AudioStore.Entry known;
-                    try { known = store.snapshot().get(p.hash); }
-                    catch (IOException ex) { send(connection,new Failure(p.id,"Audio index unavailable")); return; }
-                    if (known == null || known.size() > p.capacity) {
-                        send(connection,new Failure(p.id,known==null ? UNAVAILABLE : "Audio exceeds client cache capacity"));
+                    if (p.capacity <= 0 || !AudioFiles.HASH.matcher(p.hash).matches()) {
+                        if (lane.mayWarn()) send(connection, new Failure(p.id, "Invalid request or server stopping"));
                         return;
                     }
                     if (lane.pending.containsKey(p.id)) return;
-                    var transfer = lane.acquire(p.id);
-                    if (transfer == null) {
-                        send(connection, new Failure(p.id, "Too many audio requests"));
+                    if (!lane.beginTask()) {
+                        if (lane.mayWarn()) send(connection,new Failure(p.id,"Too many audio requests"));
                         return;
                     }
-                    int chunk = Config.CHUNK.get() * 1024, rate = Config.RATE.get() * 1024;
-                    store.request(p.hash,p.capacity).whenCompleteAsync((entry, error) -> {
-                        if (!transfer.active()) return;
-                        if (store != EtchedPlus.store || !connection.isConnected()) {
-                            transfer.finish();
-                        } else if (error != null) {
-                            transfer.finish();
-                            send(connection, new Failure(p.id, error instanceof RejectedExecutionException
-                                    ? "Audio server busy" : UNAVAILABLE));
-                        } else {
-                            transfer.start(store, entry, chunk, rate);
-                        }
-                    }, IO);
+                    context.enqueueWork(() -> {
+                        try { admit(p, connection, lane); }
+                        finally { lane.endTask(); }
+                    });
                 }).add();
         CHANNEL.messageBuilder(CancelDownload.class, 8, NetworkDirection.PLAY_TO_SERVER)
                 .encoder((p,b) -> b.writeLong(p.id))
                 .decoder(b -> new CancelDownload(b.readLong()))
-                .consumerMainThread((p,ctx) -> {
+                .consumerNetworkThread((p,ctx) -> {
                     var context = ctx.get();
+                    context.setPacketHandled(true);
                     if (context.getSender() == null) return;
                     var lane = LANES.get(context.getNetworkManager());
                     if (lane != null) lane.cancel(p.id);
@@ -99,6 +86,43 @@ public final class Network {
                 }).add();
     }
 
+    // Server thread: game-state checks that need the store. The network thread already limited rate and backlog.
+    private static void admit(Request p, Connection connection, Lane lane) {
+        var store = EtchedPlus.store;
+        if (LANES.get(connection) != lane || !present(connection)) return;
+        if (store == null) {
+            send(connection, new Failure(p.id, "Invalid request or server stopping"));
+            return;
+        }
+        AudioStore.Entry known;
+        try { known = store.snapshot().get(p.hash); }
+        catch (IOException ex) { send(connection,new Failure(p.id,"Audio index unavailable")); return; }
+        if (known == null || known.size() > p.capacity) {
+            send(connection,new Failure(p.id,known==null ? UNAVAILABLE : "Audio exceeds client cache capacity"));
+            return;
+        }
+        if (lane.pending.containsKey(p.id)) return;
+        var transfer = lane.acquire(p.id);
+        if (transfer == null) {
+            send(connection, new Failure(p.id, "Too many audio requests"));
+            return;
+        }
+        int chunk = Config.CHUNK.get() * 1024, rate = Config.RATE.get() * 1024;
+        store.requestLeased(p.hash,p.capacity).whenCompleteAsync((entry, error) -> {
+            if (error == null && entry != null) transfer.lease(store, entry);
+            if (!transfer.active()) return;
+            if (store != EtchedPlus.store || !connection.isConnected()) {
+                transfer.finish();
+            } else if (error != null) {
+                transfer.finish();
+                send(connection, new Failure(p.id, error instanceof RejectedExecutionException
+                        ? "Audio server busy" : UNAVAILABLE));
+            } else {
+                transfer.start(store, entry, chunk, rate);
+            }
+        }, IO);
+    }
+
     private static boolean present(Connection c) {
         return c != null && c.isConnected() && (c.isMemoryConnection() || CHANNEL.isRemotePresent(c));
     }
@@ -118,6 +142,13 @@ public final class Network {
 
     static void send(Connection c, Object packet) {
         if (present(c)) CHANNEL.sendTo(packet, c, NetworkDirection.PLAY_TO_CLIENT);
+    }
+
+    // M08: reports when Netty has finished with the packet (written or failed) so in-flight bytes stay bounded.
+    static void sendTracked(Connection c, Object packet, Runnable done) {
+        if (!present(c)) { done.run(); return; }
+        try { c.send(CHANNEL.toVanillaPacket(packet, NetworkDirection.PLAY_TO_CLIENT), PacketSendListener.thenRun(done)); }
+        catch (RuntimeException ex) { done.run(); throw ex; }
     }
 
     // Held through the last chunk, bounding callbacks, scheduled pumps and open files together.
@@ -150,6 +181,26 @@ public final class Network {
         final long lifetime;
         long next = System.nanoTime();
         boolean pumping;
+        // M07/M08: backlog of server-thread admissions, warning throttle and bytes handed to Netty but not yet written.
+        static final int MAX_TASKS = 16, MAX_INFLIGHT = 256 * 1024;
+        final AtomicInteger tasks = new AtomicInteger(), inflight = new AtomicInteger();
+        volatile long lastWarn;
+
+        boolean takeRequest(int rate) {
+            synchronized (bucket) { return bucket.take(System.nanoTime(), rate); }
+        }
+        boolean beginTask() {
+            if (tasks.incrementAndGet() <= MAX_TASKS) return true;
+            tasks.decrementAndGet();
+            return false;
+        }
+        void endTask() { tasks.decrementAndGet(); }
+        boolean mayWarn() {
+            long now = System.nanoTime();
+            if (now - lastWarn < 250_000_000L) return false;
+            lastWarn = now;
+            return true;
+        }
 
         Lane(Connection connection, ScheduledExecutorService io, Semaphore permits, long lifetime) {
             this.connection = connection;
@@ -192,8 +243,18 @@ public final class Network {
             ScheduledFuture<?> timer;
             InputStream input;
             AudioStore.Entry entry;
+            AudioStore leaseStore;
+            AudioStore.Entry leased;
             int block, rate;
             long offset;
+
+            // The store file stays undeletable until finish() gives the lease back.
+            synchronized void lease(AudioStore store, AudioStore.Entry e) {
+                if (leased != null) return;
+                if (pending.get(id) != this) { store.release(e); return; }
+                leaseStore = store;
+                leased = e;
+            }
 
             Transfer(long id) { this.id = id; }
 
@@ -210,12 +271,17 @@ public final class Network {
                 queue.remove(this);
                 try { if (input != null) input.close(); }
                 catch (IOException ignored) {}
-                finally { permits.release(); }
+                finally {
+                    permits.release();
+                    synchronized (this) {
+                        if (leased != null) { leaseStore.release(leased); leased = null; }
+                    }
+                }
             }
 
             void start(AudioStore store, AudioStore.Entry e, int chunk, int rate) {
                 try {
-                    input = Files.newInputStream(store.file(e));
+                    input = store.openStream(e);
                     entry = e;
                     this.rate = rate;
                     block = rate == 0 ? chunk : Math.min(chunk, Math.max(1, rate / 4));
@@ -237,9 +303,9 @@ public final class Network {
                         finish();
                         return;
                     }
-                    if (next > System.nanoTime() || !connection.channel().isWritable()) {
-                        if (!connection.channel().isWritable())
-                            next = Math.max(next, System.nanoTime() + 10000000L);
+                    boolean full = !connection.channel().isWritable() || inflight.get() >= MAX_INFLIGHT;
+                    if (next > System.nanoTime() || full) {
+                        if (full) next = Math.max(next, System.nanoTime() + 10000000L);
                         queue.add(this);
                         return;
                     }
@@ -247,7 +313,9 @@ public final class Network {
                     byte[] bytes = input.readNBytes(length);
                     if (bytes.length != length) throw new EOFException();
                     if (!active()) return;
-                    send(connection, new AudioChunk(id, entry.hash(), entry.size(), offset, bytes));
+                    inflight.addAndGet(length);
+                    sendTracked(connection, new AudioChunk(id, entry.hash(), entry.size(), offset, bytes),
+                            () -> inflight.addAndGet(-length));
                     offset += length;
                     next = System.nanoTime() + (rate == 0 ? 0 : length * 1000000000L / rate);
                     if (offset == entry.size()) finish();

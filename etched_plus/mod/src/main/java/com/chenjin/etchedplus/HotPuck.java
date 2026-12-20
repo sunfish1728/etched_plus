@@ -71,11 +71,27 @@ public final class HotPuck extends Item {
                     (slot.container instanceof AbstractFurnaceBlockEntity && slot.getSlotIndex()==2)) continue;
             var stack = slot.getItem();
             if (!stack.is(PressAssets.HOT.get())) continue;
+            if (!writable(slot,e.player)) continue;
             boolean fresh = !PressRules.validStart(stack.getTag(),e.player.level().getGameTime());
             result = check(stack,e.player.level());
-            if (result != stack) slot.set(result);
-            else if (fresh) slot.setChanged();
+            try {
+                if (result != stack) slot.set(result);
+                else if (fresh) slot.setChanged();
+            } catch (RuntimeException error) {
+                com.mojang.logging.LogUtils.getLogger().warn("Skipped hot puck slot update in {}",e.player.containerMenu.getClass().getName(),error);
+            }
         }
+    }
+    // Only touch slots backed by plain vanilla-style containers that accept a direct write. Other mods' preview,
+    // read-only or handler-wrapped slots are left alone; the puck still cools once it reaches an inventory or hand.
+    private static boolean writable(net.minecraft.world.inventory.Slot slot, Player player) {
+        if (slot instanceof net.minecraftforge.items.SlotItemHandler) return false;
+        if (slot.getClass().getName().startsWith("net.minecraft.") == false
+                && slot.getClass() != net.minecraft.world.inventory.Slot.class) return false;
+        if (!(slot.container instanceof net.minecraft.world.entity.player.Inventory
+                || slot.container instanceof net.minecraft.world.SimpleContainer
+                || slot.container instanceof net.minecraft.world.level.block.entity.BaseContainerBlockEntity)) return false;
+        return slot.allowModification(player) && slot.mayPickup(player);
     }
     private static int limit(ItemStack stack) {
         var data=VinylData.read(stack.getTag());

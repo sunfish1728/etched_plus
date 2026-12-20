@@ -12,6 +12,7 @@ final class Webm extends Opus.Packets {
     Webm(Source s) { super(s); }
 
     private long vint(boolean id) throws IOException {
+        if (id) s.spend(512);
         int first=s.u8();
         width=Integer.numberOfLeadingZeros(first)-23;
         check(width<=(id ? 4 : 8),"Invalid EBML integer");

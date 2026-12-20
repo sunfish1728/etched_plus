@@ -24,6 +24,9 @@ public final class PressEntity extends BlockEntity {
     private ItemStack template=ItemStack.EMPTY;
     private final List<ItemStack> additions=new ArrayList<>();
     private final List<VinylData.Layer> paint=new ArrayList<>();
+    // Additions beyond the sane cap found on load. Kept whole so an admin or the player can recover them.
+    private final List<ItemStack> overflow=new ArrayList<>();
+    private static final int MAX_STORED=16;
     private State state=State.EMPTY;
     private int pumps;
     private long started;
@@ -42,27 +45,65 @@ public final class PressEntity extends BlockEntity {
             tag.put("Additions",items);
             tag.put("Paint",VinylData.BLACK.with(paint).encode());
         }
+        if (!overflow.isEmpty()) {
+            var spare=new ListTag();
+            for (var item:overflow) spare.add(item.save(new CompoundTag()));
+            tag.put("Overflow",spare);
+        }
+        tag.putInt("Version",2);
         tag.putString("State",state.name());
         tag.putInt("Pumps",pumps);
         tag.putLong("Started",started);
     }
     @Override public void load(CompoundTag tag) {
         super.load(tag);
-        content=ItemStack.of(tag.getCompound("Content"));
-        template=ItemStack.of(tag.getCompound("Template"));
+        content=readStack(tag,"Content");
+        template=readStack(tag,"Template");
         additions.clear();
         paint.clear();
-        var items=tag.getList("Additions",Tag.TAG_COMPOUND);
-        var wrapper=new CompoundTag();
-        wrapper.put(VinylData.KEY,tag.getCompound("Paint"));
-        var layers=VinylData.read(wrapper).layers();
-        for (int i=0;i<items.size();i++) {
-            var item=ItemStack.of(items.getCompound(i));
-            add(item,i<layers.size()?layers.get(i):orphanLayer(item));
+        overflow.clear();
+        try {
+            var items=tag.getList("Additions",Tag.TAG_COMPOUND);
+            var wrapper=new CompoundTag();
+            wrapper.put(VinylData.KEY,tag.getCompound("Paint"));
+            var layers=VinylData.read(wrapper).layers();
+            for (int i=0;i<items.size();i++) {
+                var item=ItemStack.of(items.getCompound(i));
+                if (item.isEmpty()) continue;
+                if (additions.size()>=MAX_STORED) { overflow.add(item); continue; }
+                try {
+                    add(item,i<layers.size()?layers.get(i):orphanLayer(item));
+                } catch (RuntimeException error) {
+                    overflow.add(item);
+                }
+            }
+            var spare=tag.getList("Overflow",Tag.TAG_COMPOUND);
+            for (int i=0;i<spare.size() && overflow.size()<256;i++) {
+                var item=ItemStack.of(spare.getCompound(i));
+                if (!item.isEmpty()) overflow.add(item);
+            }
+        } catch (RuntimeException error) {
+            com.mojang.logging.LogUtils.getLogger().error("Record press additions unreadable at {}",worldPosition,error);
         }
-        state=content.isEmpty()?State.EMPTY:State.valueOf(tag.getString("State"));
-        pumps=tag.getInt("Pumps");
+        State parsed=State.LOADED;
+        try {
+            parsed=State.valueOf(tag.getString("State"));
+        } catch (IllegalArgumentException error) {
+            com.mojang.logging.LogUtils.getLogger().warn("Record press at {} has unknown state, falling back to loaded",worldPosition);
+        }
+        state=content.isEmpty()?State.EMPTY:parsed;
+        // FLASHED and PRESSING need a plausible timeline. Anything else returns to a retrievable state.
+        if (state==State.FLASHED && !content.is(PressAssets.ROUGH.get())) state=State.LOADED;
+        pumps=Math.max(0,Math.min(64,tag.getInt("Pumps")));
         started=tag.getLong("Started");
+        if (state==State.PRESSING && started<0) started=0;
+    }
+    private static ItemStack readStack(CompoundTag tag,String key) {
+        try {
+            return tag.contains(key,Tag.TAG_COMPOUND)?ItemStack.of(tag.getCompound(key)):ItemStack.EMPTY;
+        } catch (RuntimeException error) {
+            return ItemStack.EMPTY;
+        }
     }
     @Override public CompoundTag getUpdateTag() { return saveWithoutMetadata(); }
     @Override public ClientboundBlockEntityDataPacket getUpdatePacket() { return ClientboundBlockEntityDataPacket.create(this); }
@@ -71,7 +112,7 @@ public final class PressEntity extends BlockEntity {
         level.sendBlockUpdated(worldPosition,getBlockState(),getBlockState(),Block.UPDATE_CLIENTS);
     }
     public long pressingAge() {
-        return state==State.PRESSING && level!=null ? level.getGameTime()-started : -1;
+        return state==State.PRESSING && level!=null ? Math.max(0,level.getGameTime()-started) : -1;
     }
     public ItemStack display() { return content; }
     ItemStack template() { return template; }
@@ -105,9 +146,15 @@ public final class PressEntity extends BlockEntity {
         paint.clear();
         return result;
     }
+    List<ItemStack> drainOverflow() {
+        var result=List.copyOf(overflow);
+        overflow.clear();
+        return result;
+    }
     void dropAll(java.util.function.Consumer<ItemStack> drop) {
         drop.accept(removeContent());
         drain().forEach(drop);
+        drainOverflow().forEach(drop);
         drop.accept(template);
         template=ItemStack.EMPTY;
     }
@@ -137,6 +184,14 @@ public final class PressEntity extends BlockEntity {
     static void tick(Level level,BlockPos pos,BlockState block,PressEntity press) {
         press.cool();
         if (press.state!=State.PRESSING) return;
+        if (press.started>level.getGameTime()) press.started=level.getGameTime(); // corrupted or future timestamp
+        if (!Config.bool(Config.PRESS_ENABLED)) {
+            // Disabled mid-press: stop and keep everything retrievable instead of finishing.
+            press.state=State.LOADED;
+            press.pumps=0;
+            press.sync();
+            return;
+        }
         long elapsed=level.getGameTime()-press.started;
         if (elapsed==4) {
             press.play(PressAssets.SLAM.get(),.65f);
@@ -215,7 +270,15 @@ public final class PressEntity extends BlockEntity {
         var held=player.getItemInHand(hand);
         var checked=HotPuck.check(held,level);
         if (checked!=held) player.setItemInHand(hand,checked);
-        if (Config.PRESS_ENABLED.get()) {
+        boolean enabled=Config.bool(Config.PRESS_ENABLED);
+        // Retrieval of a stored template stays available when the press is disabled.
+        if (takesTemplate(player.isShiftKeyDown(),checked.isEmpty(),content,state,template)) {
+            give(player,template);
+            template=ItemStack.EMPTY;
+            sync();
+            return;
+        }
+        if (enabled) {
             if (PressAssets.pattern(checked)!=null) {
                 var old=template;
                 template=takeOne(checked,player.getAbilities().instabuild);
@@ -223,18 +286,19 @@ public final class PressEntity extends BlockEntity {
                 sync();
                 return;
             }
-            if (takesTemplate(player.isShiftKeyDown(),checked.isEmpty(),content,state,template)) {
-                give(player,template);
-                template=ItemStack.EMPTY;
-                sync();
-                return;
-            }
             if ((state==State.LOADED || state==State.PRESSING) && addMaterial(player,checked)) return;
+        }
+        if (state==State.EMPTY && checked.isEmpty() && player.isShiftKeyDown() && (!additions.isEmpty() || !overflow.isEmpty())) {
+            // Leftovers without a base disc (damaged data) must still be recoverable.
+            for (var item:drain()) give(player,item);
+            for (var item:drainOverflow()) give(player,item);
+            sync();
+            return;
         }
         Input input=checked.isEmpty() && player.isShiftKeyDown()?Input.TAKE:
                 checked.is(PressAssets.HOT.get())?Input.HOT:checked.is(PressAssets.COLD.get())?Input.COLD:
                 TrimRecipe.shears(checked)?Input.SHEARS:Input.OTHER;
-        Action action=decide(state,input,pumps,Config.PUMPS.get(),content.is(PressAssets.COLD.get()),Config.PRESS_ENABLED.get());
+        Action action=decideWithRetrieval(state,input,pumps,Config.PUMPS.get(),content.is(PressAssets.COLD.get()),enabled);
         switch (action) {
             case WAIT -> { return; }
             case REFUSE,HINT,DISABLED -> {
@@ -248,6 +312,7 @@ public final class PressEntity extends BlockEntity {
             case TAKE -> {
                 give(player,removeContent());
                 for (var item:drain()) give(player,item);
+                for (var item:drainOverflow()) give(player,item);
             }
             case STEP,START -> {
                 pumps++;

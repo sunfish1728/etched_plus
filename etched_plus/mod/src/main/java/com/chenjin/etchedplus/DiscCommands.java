@@ -7,8 +7,10 @@ import gg.moonflower.etched.core.registry.EtchedItems;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.ItemStack;
+import net.minecraftforge.fml.loading.FMLPaths;
 
-import java.nio.file.Path;
+import java.io.IOException;
+import java.nio.file.*;
 import java.util.Locale;
 import java.util.regex.Pattern;
 import static net.minecraft.commands.Commands.*;
@@ -57,29 +59,37 @@ final class DiscCommands {
                 .then(literal("import").requires(s -> s.hasPermission(2)).then(argument("pathAndTitle", StringArgumentType.greedyString())
                         .executes(c -> {
                             var source = c.getSource();
-                            var player = source.getPlayerOrException();
+                            var player = source.getEntity() instanceof net.minecraft.server.level.ServerPlayer p ? p : null;
+                            if (player == null && !source.hasPermission(4))
+                                return fail(source, "Only a player or level-4 console may run import");
                             var store = EtchedPlus.store;
                             var m = INPUT.matcher(StringArgumentType.getString(c, "pathAndTitle").trim());
-                            if (store == null || !m.matches()) return fail(source, "Expected absolute path and optional title");
+                            if (store == null) return fail(source, "Store unavailable");
+                            if (!m.matches()) return fail(source, source.hasPermission(4)
+                                    ? "Expected absolute path or path under etched_plus/imports/, and optional title"
+                                    : "Expected path under etched_plus/imports/ and optional title");
                             try {
-                                Path path = Path.of(m.group(1) == null ? m.group(2) : m.group(1));
+                                String raw = m.group(1) == null ? m.group(2) : m.group(1);
+                                Path path = resolveImportPath(source, raw);
                                 String title = m.group(3) == null ? "" : m.group(3).replaceFirst("^\"(.*)\"$", "$1");
                                 var server = source.getServer();
                                 store.add(path, title, Config.STORAGE.get() * Config.MB).whenComplete((e, error) ->
                                         server.execute(() -> {
-                                            if (store != EtchedPlus.store || server.getPlayerList().getPlayer(player.getUUID()) != player) return;
+                                            if (store != EtchedPlus.store || (player != null && server.getPlayerList().getPlayer(player.getUUID()) != player)) return;
                                             if (error != null) {
                                                 fail(source, (error.getCause() == null ? error : error.getCause()).toString());
                                                 return;
                                             }
-                                            var disc = new ItemStack(EtchedItems.ETCHED_MUSIC_DISC.get());
                                             var track = e.track();
-                                            EtchedMusicDiscItem.setMusic(disc, title.isBlank() ? track : track.withTitle(title));
-                                            if (!player.addItem(disc)) player.drop(disc, false);
+                                            if (player != null) {
+                                                var disc = new ItemStack(EtchedItems.ETCHED_MUSIC_DISC.get());
+                                                EtchedMusicDiscItem.setMusic(disc, title.isBlank() ? track : track.withTitle(title));
+                                                if (!player.addItem(disc)) player.drop(disc, false);
+                                            }
                                             source.sendSuccess(() -> Component.literal(track.url()), false);
                                         }));
                                 return 1;
-                            } catch (IllegalArgumentException ex) { return fail(source, ex.getMessage()); }
+                            } catch (IllegalArgumentException | IOException ex) { return fail(source, ex.getMessage()); }
                         }))));
     }
 
@@ -108,6 +118,31 @@ final class DiscCommands {
             }
             return 1;
         } catch (java.io.IOException ex) { return fail(s, ex.getMessage()); }
+    }
+
+    private static Path resolveImportPath(CommandSourceStack source, String raw) throws IOException {
+        Path candidate = Path.of(raw);
+        Path root = FMLPaths.GAMEDIR.get().resolve("etched_plus/imports").toAbsolutePath().normalize();
+        if (source.hasPermission(4) && candidate.isAbsolute()) {
+            return candidate.normalize();
+        }
+        Path resolved = (candidate.isAbsolute() ? candidate : root.resolve(candidate)).toAbsolutePath().normalize();
+        if (!resolved.startsWith(root)) {
+            throw new IllegalArgumentException("Delegated admins may only import files under etched_plus/imports/");
+        }
+        Files.createDirectories(root);
+        Path realRoot = root.toRealPath();
+        if (!Files.exists(resolved, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Import file not found under etched_plus/imports/");
+        }
+        Path realTarget = resolved.toRealPath();
+        if (!realTarget.startsWith(realRoot)) {
+            throw new IllegalArgumentException("Import path escapes etched_plus/imports/");
+        }
+        if (!Files.isRegularFile(realTarget, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalArgumentException("Import path must be a regular file under etched_plus/imports/");
+        }
+        return realTarget;
     }
 
     private static int fail(CommandSourceStack s, String message) {
