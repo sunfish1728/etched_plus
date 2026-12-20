@@ -21,6 +21,9 @@ import java.util.zip.ZipFile;
 public final class PhaseThirteenCheck {
     private static final Path ETCHED = Path.of("libs/etched-3.0.4.jar");
     private static final Map<String, String> ETCHED_TARGETS = Map.of(
+            "RadioScreenMixin", "gg/moonflower/etched/client/screen/RadioScreen",
+            "RadioMenuMixin", "gg/moonflower/etched/common/menu/RadioMenu",
+            "RadioBlockEntityMixin", "gg/moonflower/etched/common/blockentity/RadioBlockEntity",
             "EtchingMenuMixin", "gg/moonflower/etched/common/menu/EtchingMenu",
             "EtchingResultMixin", "gg/moonflower/etched/common/menu/EtchingMenu$2",
             "EtchingScreenMixin", "gg/moonflower/etched/client/screen/EtchingScreen",

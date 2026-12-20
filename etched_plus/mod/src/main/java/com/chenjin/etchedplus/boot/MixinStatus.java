@@ -17,10 +17,13 @@ public final class MixinStatus {
     /** Mixin simple name -> target classes (binary names), in the order to force-load them. */
     public static final Map<String, List<String>> TARGETS;
     /** Mixins applied on the client only. */
-    public static final Set<String> CLIENT = Set.of("PatternAtlasMixin", "PatternTintMixin", "OnlineAudioMixin",
+    public static final Set<String> CLIENT = Set.of("RadioScreenMixin", "PatternAtlasMixin", "PatternTintMixin", "OnlineAudioMixin",
             "EtchingScreenMixin", "SoundEngineMixin", "ChannelMixin", "RawAudioSourceMixin");
     static {
         var m = new LinkedHashMap<String, List<String>>();
+        m.put("RadioScreenMixin", List.of("gg.moonflower.etched.client.screen.RadioScreen"));
+        m.put("RadioMenuMixin", List.of("gg.moonflower.etched.common.menu.RadioMenu"));
+        m.put("RadioBlockEntityMixin", List.of("gg.moonflower.etched.common.blockentity.RadioBlockEntity"));
         m.put("EtchingMenuMixin", List.of("gg.moonflower.etched.common.menu.EtchingMenu"));
         m.put("EtchingResultMixin", List.of("gg.moonflower.etched.common.menu.EtchingMenu$2"));
         m.put("HopperMixin", List.of("net.minecraft.world.level.block.entity.HopperBlockEntity"));

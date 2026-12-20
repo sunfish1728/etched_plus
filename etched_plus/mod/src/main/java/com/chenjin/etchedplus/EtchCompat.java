@@ -86,6 +86,10 @@ public final class EtchCompat {
     /** Client code without a player at hand (screens, Cinematic scene). */
     public static boolean etchingClient() { return etching() && serverEtching; }
 
+    public static boolean radio() {
+        return supported("RadioMenuMixin") && supported("RadioBlockEntityMixin");
+    }
+
     public static boolean decoder() { return supported("OnlineAudioMixin"); }
     public static boolean patterns() { return supported("PatternAtlasMixin") && supported("PatternTintMixin"); }
     public static boolean recordVolume() { return supported("SoundEngineMixin") && supported("ChannelMixin"); }
@@ -98,6 +102,9 @@ public final class EtchCompat {
 
     // Feature each mixin backs, for the log line.
     private static final Map<String, String> FEATURE = Map.ofEntries(
+            Map.entry("RadioScreenMixin", "radio panel"),
+            Map.entry("RadioMenuMixin", "radio imports"),
+            Map.entry("RadioBlockEntityMixin", "radio imports and original links"),
             Map.entry("RawAudioSourceMixin", "independent streams for concurrent playback of the same track"),
             Map.entry("EtchingMenuMixin", "Etched Plus etching flow (Etched's original etching table is used; uploads still work)"),
             Map.entry("EtchingResultMixin", "Etched Plus etching flow (Etched's original etching table is used)"),

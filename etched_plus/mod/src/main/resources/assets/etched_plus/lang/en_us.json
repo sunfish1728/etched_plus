@@ -1,4 +1,8 @@
 {
+  "etched_plus.radio.retry": "No response from the server. Please try again shortly.",
+  "etched_plus.radio.missing": "Audio unavailable on this server.",
+  "etched_plus.radio.long": "The URL is too long. Try a shorter link.",
+  "etched_plus.radio.changed": "The radio changed. Please reopen it.",
   "etched_plus.configuration.cinematicInteractions": "Cinematic Interactions scenes",
   "etched_plus.cinematic.hint.etching": "Place a blank disc and a label, paste a link, choose a label style, then press Etch",
   "etched_plus.cinematic.hint.album": "Slot discs into the album jukebox by hand",
@@ -143,5 +147,14 @@
   "etched_plus.tools.ui.upload.busy": "An upload is already running",
   "etched_plus.tools.ui.upload.unavailable": "Uploads are disabled on this server",
   "etched_plus.tools.ui.open_link": "Open in browser",
-  "etched_plus.tools.ui.open_link.tip": "Open the link to download the audio yourself, then upload it"
+  "etched_plus.tools.ui.open_link.tip": "Open the link to download the audio yourself, then upload it",
+  "etched_plus.radio.ui.upload": "Upload audio file",
+  "etched_plus.radio.ui.upload.tip": "Choose an audio file on this computer and tune the radio to it",
+  "etched_plus.radio.ui.choosing": "Choosing a file…",
+  "etched_plus.radio.ui.ready": "Ready, on air",
+  "etched_plus.radio.ui.tuned": "On air",
+  "etched_plus.radio.ui.tuned.tip": "Tuned to:\n%s",
+  "etched_plus.radio.ui.empty": "Paste a link or upload a file",
+  "etched_plus.radio.ui.pending": "Press Enter to tune in",
+  "etched_plus.radio.ui.pending.tip": "Enter keeps this screen open so you can watch the download.\nDone tunes in and closes; the download continues."
 }

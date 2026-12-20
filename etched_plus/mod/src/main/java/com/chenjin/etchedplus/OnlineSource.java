@@ -33,11 +33,15 @@ public final class OnlineSource implements SoundDownloadSource {
     // Guarded by synchronized (requests) because degraded-mode lookups may run off the server thread.
     // Workers see only their own cancellation flag.
     private static final Map<UUID,Request> requests=new HashMap<>();
+    private static final Map<UUID,Request> radios=new HashMap<>();
     static void stop() {
         GENERATION.incrementAndGet();
+        RadioNet.stop();
         List<Request> cancelled;
         synchronized (requests) {
-            cancelled = List.copyOf(requests.values());
+            cancelled = new ArrayList<>(requests.values());
+            cancelled.addAll(radios.values());
+            radios.clear();
             requests.clear();
         }
         cancelled.forEach(r->r.flag.cancel());
@@ -71,6 +75,10 @@ public final class OnlineSource implements SoundDownloadSource {
         void cancel() { cancelled.set(true); }
         boolean current() { return !cancelled.get(); }
     }
+    interface Progress {
+        void progress(EtchRules.Stage stage,int value,Component reason);
+        default void retry(Component reason) { progress(EtchRules.Stage.RESOLVING,0,reason); }
+    }
     public static final class Request implements DownloadProgressListener {
         private final ImportLog log=new ImportLog();
         private final long deadline=log.start+TimeUnit.SECONDS.toNanos(Config.TIMEOUT.get());
@@ -85,9 +93,13 @@ public final class OnlineSource implements SoundDownloadSource {
         private final UUID owner;
         private final Executor server;
         private final ServerPlayer player;
-        private final EtchSession request;
+        private final Progress request;
 
-        private Request(ServerPlayer player,EtchSession request) {
+        private final Boolean radioPermission;
+        private boolean busy;
+
+        private Request(ServerPlayer player,Progress request,Boolean radioPermission) {
+            this.radioPermission=radioPermission;
             this.player=player;
             this.request=request;
             owner=player.getUUID();
@@ -96,6 +108,11 @@ public final class OnlineSource implements SoundDownloadSource {
         public boolean current() { return flag.current(); }
         private void authorize(int level) throws Failure {
             if (!current()) throw new Failure("cancelled");
+            if (busy) throw new Failure("busy");
+            if (radioPermission!=null) {
+                if (!radioPermission) throw new Failure("denied");
+                return;
+            }
             int access=CompletableFuture.supplyAsync(()->{
                 if (!current() || player.hasDisconnected() || server!=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer())
                     return -1;
@@ -106,7 +123,7 @@ public final class OnlineSource implements SoundDownloadSource {
         }
         private void stage(EtchRules.Stage stage,int n,Component message) {
             if (expired && stage!=EtchRules.Stage.FAILED) return;
-            if (stage==EtchRules.Stage.FAILED) server.execute(()->{ if (current()) ToolNet.hint(player,true); });
+            if (stage==EtchRules.Stage.FAILED) server.execute(()->{ if (current() && !player.hasDisconnected()) ToolNet.hint(player,true); });
             if (request!=null) server.execute(()->{ if (current()) request.progress(stage,n,message); });
             else if (stage==EtchRules.Stage.FAILED) send(manualHint(message),false);
             else if (stage!=EtchRules.Stage.QUEUED) send(message,true);
@@ -125,13 +142,18 @@ public final class OnlineSource implements SoundDownloadSource {
     }
     public static void cancel(Player player) {
         if (!(player instanceof ServerPlayer)) return;
-        Request previous;
         synchronized (requests) {
-            previous=requests.remove(player.getUUID());
+            var request=requests.get(player.getUUID());
+            if (request!=null) cancelRequest(request);
         }
-        if (previous!=null) previous.flag.cancel();
-        var s=active;
-        if (s!=null) s.slots.cancel(player.getUUID());
+    }
+    static void cancelRequest(Request request) {
+        synchronized (requests) {
+            request.flag.cancel();
+            boolean removed=requests.remove(request.owner,request) || radios.remove(request.owner,request);
+            var session=active;
+            if (removed && !request.busy && session!=null) session.slots.cancel(request.owner);
+        }
     }
     private static final ThreadPoolExecutor LOOKUPS = new ThreadPoolExecutor(8,8,0,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(16),r -> {
@@ -263,22 +285,39 @@ public final class OnlineSource implements SoundDownloadSource {
         return future;
     }
 
-    private static void finish(Request request) {
+    static void finish(Request request) {
         synchronized (requests) {
             requests.remove(request.owner, request);
+            radios.remove(request.owner, request);
         }
     }
 
     public static Request begin(ServerPlayer player,EtchSession session) {
-        var request=new Request(player,session);
+        return beginProgress(player,session==null ? null : new Progress() {
+            public void progress(EtchRules.Stage stage,int n,Component reason) { session.progress(stage,n,reason); }
+            public void retry(Component reason) { session.retry(reason); }
+        });
+    }
+    static Request beginProgress(ServerPlayer player,Progress session) {
+        return beginProgress(player,session,null);
+    }
+    static Request beginRadio(ServerPlayer player,Progress progress) {
+        int level=Config.ONLINE_LEVEL.get();
+        return beginProgress(player,progress,level==0 || player.hasPermissions(level));
+    }
+    private static Request beginProgress(ServerPlayer player,Progress session,Boolean permission) {
+        var request=new Request(player,session,permission);
         request.server.execute(()->{ if (request.current()) ToolNet.hint(player,false); });
-        Request previous;
         synchronized (requests) {
-            previous=requests.put(request.owner,request);
+            // Foreground lookups retain their own cancellation even when the
+            // player's online slot is reserved by a background radio.
+            request.busy=radios.containsKey(request.owner);
+            if (permission==null || !request.busy) {
+                var previous=requests.get(request.owner);
+                if (previous!=null) cancelRequest(previous);
+                (permission==null ? requests : radios).put(request.owner,request);
+            }
         }
-        if (previous!=null) previous.flag.cancel();
-        var s=active;
-        if (s!=null) s.slots.cancel(request.owner);
         return request;
     }
 

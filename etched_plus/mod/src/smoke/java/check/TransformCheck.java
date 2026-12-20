@@ -143,6 +143,12 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert transformer.transformClass(env,name,node);
         assert node.methods.stream().flatMap(m->Arrays.stream(m.instructions.toArray()))
                 .anyMatch(i->i instanceof MethodInsnNode m && m.name.contains("etchedPlus$freshStream")) : "freshStream hook";
+        for (var target : com.chenjin.etchedplus.boot.MixinStatus.TARGETS.entrySet())
+            if (target.getKey().startsWith("Radio")) {
+                name=target.getValue().get(0);
+                node=service.getClassNode(name);
+                assert transformer.transformClass(env,name,node) : name;
+            }
         name="gg.moonflower.etched.client.screen.EtchingScreen";
         node=service.getClassNode(name);
         assert transformer.transformClass(env,name,node);

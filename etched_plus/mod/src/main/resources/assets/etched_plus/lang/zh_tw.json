@@ -1,4 +1,8 @@
 {
+  "etched_plus.radio.retry": "伺服器未回應，請稍後再試。",
+  "etched_plus.radio.missing": "伺服器找不到這份音訊。",
+  "etched_plus.radio.long": "網址太長，請縮短後再試。",
+  "etched_plus.radio.changed": "收音機內容已變更，請重新開啟。",
   "etched_plus.configuration.cinematicInteractions": "Cinematic Interactions 場景",
   "etched_plus.cinematic.hint.etching": "放上空白唱片與標籤、貼上網址、選標籤樣式，再按蝕刻",
   "etched_plus.cinematic.hint.album": "把唱片一張張放進專輯唱片機",
@@ -143,5 +147,14 @@
   "etched_plus.tools.ui.upload.busy": "已有上傳進行中",
   "etched_plus.tools.ui.upload.unavailable": "此伺服器未開放上傳",
   "etched_plus.tools.ui.open_link": "在瀏覽器開啟",
-  "etched_plus.tools.ui.open_link.tip": "開啟連結自行下載音訊後再上傳"
+  "etched_plus.tools.ui.open_link.tip": "開啟連結自行下載音訊後再上傳",
+  "etched_plus.radio.ui.upload": "上傳音訊檔",
+  "etched_plus.radio.ui.upload.tip": "從這台電腦選擇音訊檔，讓收音機播放它",
+  "etched_plus.radio.ui.choosing": "正在選擇檔案…",
+  "etched_plus.radio.ui.ready": "就緒，播放中",
+  "etched_plus.radio.ui.tuned": "播放中",
+  "etched_plus.radio.ui.tuned.tip": "目前頻道：\n%s",
+  "etched_plus.radio.ui.empty": "貼上連結或上傳檔案",
+  "etched_plus.radio.ui.pending": "按 Enter 調頻",
+  "etched_plus.radio.ui.pending.tip": "按 Enter 會留在此畫面，可看下載進度。\n按「完成」會調頻並關閉，下載會繼續。"
 }

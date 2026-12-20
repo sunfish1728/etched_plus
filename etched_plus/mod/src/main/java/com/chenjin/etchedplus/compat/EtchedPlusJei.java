@@ -41,6 +41,12 @@ public final class EtchedPlusJei implements IModPlugin {
                 return com.chenjin.etchedplus.client.EtchPanel.extraAreas();
             }
         });
+        r.addGuiContainerHandler(gg.moonflower.etched.client.screen.RadioScreen.class,
+                new mezz.jei.api.gui.handlers.IGuiContainerHandler<gg.moonflower.etched.client.screen.RadioScreen>() {
+            @Override public List<net.minecraft.client.renderer.Rect2i> getGuiExtraAreas(gg.moonflower.etched.client.screen.RadioScreen screen) {
+                return com.chenjin.etchedplus.client.RadioPanel.extraAreas();
+            }
+        });
     }
     @Override public void registerVanillaCategoryExtensions(IVanillaCategoryExtensionRegistration r) {
         r.getCraftingCategory().addCategoryExtension(ShapelessRecipe.class,

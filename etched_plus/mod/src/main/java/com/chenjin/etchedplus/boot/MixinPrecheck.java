@@ -32,6 +32,9 @@ public final class MixinPrecheck {
 
     /** Handler names (without the etchedPlus$ prefix) each mixin must leave behind in its target. */
     public static final Map<String, List<String>> HOOKS = Map.ofEntries(
+            Map.entry("RadioScreenMixin", List.of("create","background","received")),
+            Map.entry("RadioMenuMixin", List.of("captureRadio")),
+            Map.entry("RadioBlockEntityMixin", List.of("loadSource","saveSource","resetSource")),
             Map.entry("EtchingMenuMixin", List.of("vinyl", "lock", "quick", "reset", "start", "idle", "ready",
                     "url", "change", "tracks", "status")),
             Map.entry("EtchingScreenMixin", List.of("editable", "boxFocus", "screenFocus", "keepInput",
@@ -47,6 +50,9 @@ public final class MixinPrecheck {
             Map.entry("ChannelMixin", List.of("gain")));
     /** Methods merged (not injected) into the target; their presence is the proof of application. */
     public static final Map<String, List<String>> MERGED = Map.of(
+            "RadioScreenMixin", List.of("etchedPlus$radio","etchedPlus$url","etchedPlus$canEdit"),
+            "RadioMenuMixin", List.of("etchedPlus$radio"),
+            "RadioBlockEntityMixin", List.of("etchedPlus$source","etchedPlus$remember","etchedPlus$id","etchedPlus$revision","etchedPlus$advance"),
             "EtchingResultMixin", List.of("m_7407_", "m_19170_", "m_8016_", "m_19195_", "etchedPlus$owner"),
             "EtchingMenuMixin", List.of("m_150399_", "etchedPlus$session", "etchedPlus$submit", "etchedPlus$pos",
                     "etchedPlus$etching"));
@@ -60,6 +66,27 @@ public final class MixinPrecheck {
             switch (mixin) {
                 case "DiscRecipeMixin" -> need(target,target.methods.stream().anyMatch(m->m.name.equals("m_5787_")) ? "m_5787_" : "apply",
                         "(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V",problems);
+                case "RadioScreenMixin" -> {
+                    field(target,"url","Lnet/minecraft/client/gui/components/EditBox;",problems);
+                    field(target,"canEdit","Z",problems);
+                    need(target,"<init>","(Lgg/moonflower/etched/common/menu/RadioMenu;"
+                            +"Lnet/minecraft/world/entity/player/Inventory;Lnet/minecraft/network/chat/Component;)V",problems);
+                    need(target,"m_7286_","(Lnet/minecraft/client/gui/GuiGraphics;FII)V",problems);
+                    need(target,"receiveUrl","(Ljava/lang/String;)V",problems);
+                }
+                case "RadioMenuMixin" -> {
+                    field(target,"urlConsumer","Ljava/util/function/Consumer;",problems);
+                    need(target,"<init>","(ILnet/minecraft/world/entity/player/Inventory;"
+                            +"Lnet/minecraft/world/inventory/ContainerLevelAccess;Ljava/util/function/Consumer;)V",problems);
+                    need(target,"setUrl","(Ljava/lang/String;)V",problems);
+                    need(target,"m_6875_","(Lnet/minecraft/world/entity/player/Player;)Z",problems);
+                }
+                case "RadioBlockEntityMixin" -> {
+                    need(target,"m_142466_","(Lnet/minecraft/nbt/CompoundTag;)V",problems);
+                    need(target,"m_183515_","(Lnet/minecraft/nbt/CompoundTag;)V",problems);
+                    need(target,"setUrl","(Ljava/lang/String;)V",problems);
+                    need(target,"getUrl","()Ljava/lang/String;",problems);
+                }
                 case "EtchingMenuMixin" -> menu(target, problems);
                 case "EtchingResultMixin" -> {
                     if (!"net/minecraft/world/SimpleContainer".equals(target.superName))

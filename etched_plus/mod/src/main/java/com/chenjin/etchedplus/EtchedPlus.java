@@ -37,6 +37,10 @@ public final class EtchedPlus {
             OnlineSource.start(store,root.resolve("tmp"));
             UploadNetwork.start(store, root.resolve("tmp"));
         });
+        events.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Open e) -> {
+            if (e.getEntity() instanceof ServerPlayer player && e.getContainer() instanceof gg.moonflower.etched.common.menu.RadioMenu menu)
+                RadioNet.open(player,menu);
+        });
         events.addListener((net.minecraftforge.event.entity.player.PlayerContainerEvent.Close e) -> {
             if (e.getContainer() instanceof gg.moonflower.etched.common.menu.EtchingMenu)
                 OnlineSource.cancel(e.getEntity());
@@ -45,10 +49,14 @@ public final class EtchedPlus {
             if (e.getEntity() instanceof ServerPlayer player) {
                 UploadNetwork.login(player);
                 CompatNet.login(player);
+                RadioNet.login(player);
             }
         });
         events.addListener((net.minecraftforge.event.TickEvent.ServerTickEvent e) -> {
-            if (e.phase == net.minecraftforge.event.TickEvent.Phase.END) UploadNetwork.tick(e.getServer());
+            if (e.phase == net.minecraftforge.event.TickEvent.Phase.END) {
+                RadioNet.tick();
+                UploadNetwork.tick(e.getServer());
+            }
         });
         events.addListener((ServerStoppingEvent e) -> {
             OnlineSource.stop();
@@ -75,6 +83,7 @@ public final class EtchedPlus {
             Network.register();
             CompatNet.register();
             ToolNet.register();
+            RadioNet.register();
             // Load every mixin target now and log one line for anything that did not apply.
             EtchCompat.report();
             SoundSourceManager.registerSource(new PlusSource());
