@@ -83,7 +83,7 @@ public final class RadioClient {
         var level=Minecraft.getInstance().level;
         BlockPos pos=radio==null ? position() : radio;
         if (level==null || pos==null || !(level.getBlockEntity(pos) instanceof RadioBlockEntity be)) return null;
-        if (channelPresent() && be instanceof RadioNet.Original o && !o.etchedPlus$source().isEmpty()
+        if (channelPresent() && EtchCompat.radio() && be instanceof RadioNet.Original o && !o.etchedPlus$source().isEmpty()
                 && PlusSource.matches(be.getUrl())) return o.etchedPlus$source();
         return Objects.toString(be.getUrl(),"");
     }

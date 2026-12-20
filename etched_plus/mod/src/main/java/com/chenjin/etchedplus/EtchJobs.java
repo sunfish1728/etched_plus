@@ -147,6 +147,7 @@ public final class EtchJobs extends SavedData {
             return;
         }
         if (e.getEntity() instanceof ServerPlayer player && e.getContainer() instanceof EtchSession.Access access
+                && EtchCompat.supported("EtchingMenuMixin")
                 && access.etchedPlus$pos().filter(pos->get(player.serverLevel()).busy(pos)).isPresent()) {
             player.displayClientMessage(Component.translatable("etched_plus.etch.busy"),true);
             player.closeContainer();

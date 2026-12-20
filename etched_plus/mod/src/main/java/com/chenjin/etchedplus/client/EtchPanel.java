@@ -113,7 +113,7 @@ public final class EtchPanel extends AbstractButton {
 
     private String nativeError() {
         // EtchingScreenMixin missing: no panel is created, but never cast blindly.
-        String error=(Object)screen instanceof ErrorSource source ? source.etchedPlus$error() : null;
+        String error=EtchCompat.supported("EtchingScreenMixin") && (Object)screen instanceof ErrorSource source ? source.etchedPlus$error() : null;
         return error==null ? "" : error;
     }
 

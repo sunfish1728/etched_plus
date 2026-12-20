@@ -84,7 +84,8 @@ public final class EtchNet {
                         try {
                             var player=ctx.getSender();
                             if (player!=null && player.containerMenu.containerId==p.menu
-                                    && player.containerMenu instanceof EtchSession.Access access)
+                                    && player.containerMenu instanceof EtchSession.Access access
+                                    && EtchCompat.supported("EtchingMenuMixin"))
                                 access.etchedPlus$submit(player,p.token);
                         } finally { gate.done(); }
                     });

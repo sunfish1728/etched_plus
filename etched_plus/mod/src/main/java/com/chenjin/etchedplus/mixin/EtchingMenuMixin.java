@@ -138,7 +138,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
         try {
             etchedPlus$input=input;
             session.observe(tracks);
-            etchedPlus$resolved=error==null ? CompletableFuture.completedFuture(tracks==null ? null : tracks.clone())
+            etchedPlus$resolved=error==null ? CompletableFuture.completedFuture(tracks==null ? null : java.util.Arrays.copyOf(tracks,tracks.length))
                     : CompletableFuture.failedFuture(error);
             if (error!=null && !source)
                 etchedPlus$statusError=error.getCause() instanceof IOException io ? io : new IOException(error);

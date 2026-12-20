@@ -1,7 +1,7 @@
 # Etched Plus
 
 An addon for [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 on Minecraft **Forge 1.20.1**.
-Version: 0.13.1 (Beta)
+Version: 0.13.2 (Beta)
 
 ## Features
 - **YouTube / Bilibili links → music discs.** The server downloads and verifies yt-dlp and Deno automatically; players install nothing extra. Supports BV / av / b23.tv links.
