@@ -1,11 +1,13 @@
 modLoader="javafml"
 loaderVersion="${loader_version_range}"
 license="${mod_license}"
+issueTrackerURL="https://github.com/sunfish1728/etched_plus/issues"
 [[mods]]
 modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
 logoFile="etched_plus_logo.png"
+displayURL="https://github.com/sunfish1728/etched_plus"
 authors="${mod_authors}"
 description='''${mod_description}'''
 
