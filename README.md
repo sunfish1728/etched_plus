@@ -1,6 +1,6 @@
 # Etched Plus（唱片模組：附屬）
 
-版本：0.13.0（Beta）
+版本：0.13.1（Beta）
 
 Minecraft **Forge 1.20.1**（47.4.29）的 [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) 3.0.4 附屬模組。
 
