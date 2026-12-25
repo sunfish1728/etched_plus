@@ -126,7 +126,7 @@ public final class Config {
         b.pop();
         b.push("audio");
         NORMALIZE_LOUDNESS = b.define("normalizeLoudness",true);
-        TARGET_LOUDNESS = b.defineInRange("targetLoudness",-5.0,-24.0,-5.0);
+        TARGET_LOUDNESS = b.defineInRange("targetLoudness",-10.0,-24.0,-5.0);
         MAX_LOUDNESS_BOOST = b.defineInRange("maxLoudnessBoostDb",6.0,0.0,12.0);
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
