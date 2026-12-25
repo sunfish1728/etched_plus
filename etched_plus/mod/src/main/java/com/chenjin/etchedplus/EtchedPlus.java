@@ -28,6 +28,7 @@ public final class EtchedPlus {
         mods.registerConfig(ModConfig.Type.CLIENT, Config.CLIENT);
         bus.addListener(this::setup);
         var events = MinecraftForge.EVENT_BUS;
+        events.addListener((net.minecraftforge.event.server.ServerAboutToStartEvent e) -> Config.migrate());
         events.addListener((ServerStartingEvent e) -> {
             var root = e.getServer().getWorldPath(LevelResource.ROOT).resolve("etched_plus");
             // M14: a previous world that never reached its stop event must not keep writing next to the new one.

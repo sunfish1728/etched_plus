@@ -212,6 +212,7 @@ public final class EtchJobs extends SavedData {
     // Menus opened without a block use (Cinematic Interactions begins its scene this way) skip use().
     @SubscribeEvent public static void open(PlayerContainerEvent.Open e) {
         if (e.getEntity() instanceof ServerPlayer p && e.getContainer() instanceof EtchingMenu && CompatNet.waiting(p)) {
+            p.displayClientMessage(Component.translatable("etched_plus.etch.negotiating"),true);
             p.closeContainer();
             return;
         }

@@ -17,8 +17,11 @@ public final class MixinStatus {
     /** Mixin simple name -> target classes (binary names), in the order to force-load them. */
     public static final Map<String, List<String>> TARGETS;
     /** Mixins applied on the client only. */
-    public static final Set<String> CLIENT = Set.of("RadioScreenMixin", "PatternAtlasMixin", "PatternTintMixin", "OnlineAudioMixin",
-            "EtchingScreenMixin", "SoundEngineMixin", "ChannelMixin", "RawAudioSourceMixin");
+    public static final Set<String> CLIENT = Set.of("RadioScreenMixin", "PatternAtlasMixin", "SoundGainMixin", "OnlineAudioMixin",
+            "EtchingScreenMixin", "SoundEngineMixin", "ChannelMixin", "RawAudioSourceMixin",
+            "Mp3InputStreamMixin", "SoundTrackerMixin");
+    /** Mixins into other optional mods; nothing is wrong when the target does not exist. */
+    public static final Set<String> OPTIONAL = Set.of("BackpackDiscMixin");
     static {
         var m = new LinkedHashMap<String, List<String>>();
         m.put("RadioScreenMixin", List.of("gg.moonflower.etched.client.screen.RadioScreen"));
@@ -30,12 +33,15 @@ public final class MixinStatus {
         m.put("DiscRecipeMixin", List.of("net.minecraft.world.item.crafting.RecipeManager"));
         m.put("FurnaceMixin", List.of("net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity"));
         m.put("PatternAtlasMixin", List.of("net.minecraft.client.renderer.texture.SpriteLoader"));
-        m.put("PatternTintMixin", List.of("net.minecraft.client.color.item.ItemColors"));
         m.put("OnlineAudioMixin", List.of("gg.moonflower.etched.api.sound.AbstractOnlineSoundInstance"));
         m.put("EtchingScreenMixin", List.of("gg.moonflower.etched.client.screen.EtchingScreen"));
         m.put("SoundEngineMixin", List.of("net.minecraft.client.sounds.SoundEngine"));
+        m.put("SoundGainMixin", List.of("net.minecraft.client.sounds.SoundEngine"));
         m.put("ChannelMixin", List.of("com.mojang.blaze3d.audio.Channel"));
         m.put("RawAudioSourceMixin", List.of("gg.moonflower.etched.api.sound.source.RawAudioSource"));
+        m.put("BackpackDiscMixin", List.of("com.absolutebuddies.sophisticatedbackpacksetchedintegration.EtchedDiscHandler"));
+        m.put("Mp3InputStreamMixin", List.of("gg.moonflower.etched.api.util.Mp3InputStream"));
+        m.put("SoundTrackerMixin", List.of("gg.moonflower.etched.api.sound.SoundTracker"));
         TARGETS = Collections.unmodifiableMap(m);
     }
 

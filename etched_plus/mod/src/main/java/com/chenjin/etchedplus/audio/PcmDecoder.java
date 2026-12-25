@@ -38,27 +38,29 @@ public abstract class PcmDecoder {
         return new AudioFormat(rate,16,Math.min(channels,2),true,ByteOrder.nativeOrder()==ByteOrder.BIG_ENDIAN);
     }
 
-    /** Probe through Etched's own markable wrapper. Native audio stays at byte zero. */
+    /** Whether OpenAL accepts this format. The sound engine leaks a channel when it does not. */
+    public static boolean playable(AudioFormat f) {
+        boolean pcm=f.getEncoding().equals(AudioFormat.Encoding.PCM_SIGNED)
+                || f.getEncoding().equals(AudioFormat.Encoding.PCM_UNSIGNED);
+        return pcm && (f.getSampleSizeInBits()==8 || f.getSampleSizeInBits()==16)
+                && (f.getChannels()==1 || f.getChannels()==2) && f.getSampleRate()>=1 && f.getSampleRate()<=384000;
+    }
+
+    /** Whether this decoder produces the samples itself, instead of leaving them to Etched. */
+    boolean builtin() { return format.builtin(); }
+
+    /**
+     * Probe through Etched's own markable wrapper. Only a start we decode is claimed; anything else,
+     * including junk before an MP3 frame, stays at byte zero for Etched's native decoders.
+     */
     public static PcmDecoder select(InputStream raw, InputStream buffered) throws IOException {
         int before=raw.available();
-        buffered.mark(512);
-        var probe=new DataInputStream(buffered);
-        int magic=probe.readInt();
-        if (magic==0x4f676753) {
-            probe.skipNBytes(22);
-            int segments=probe.readUnsignedByte();
-            probe.skipNBytes(segments);
-            long packet=probe.readLong();
-            if (packet>>>8==0x01766f72626973L) {
-                buffered.reset();
-                return null;
-            }
-            check(packet==0x4f70757348656164L,"Unsupported Ogg codec");
-        } else if (magic==0x52494646 || magic>>>8==0x494433 || magic>>>24==255) {
-            buffered.reset();
-            return null;
-        }
+        buffered.mark(AudioFormatSniffer.PROBE);
+        boolean ours;
+        try { ours=AudioFormatSniffer.claims(new DataInputStream(buffered)); }
+        catch (EOFException tooShort) { ours=false; }
         buffered.reset();
+        if (!ours) return null;
         int consumed=before-raw.available();
         if (consumed>0) {
             long moved=raw.skip(-consumed);
@@ -74,7 +76,7 @@ public abstract class PcmDecoder {
 
     private static PcmDecoder open(Source source) throws IOException {
         PcmDecoder d = AudioFormatSniffer.parse(source);
-        check(d.format.builtin(), d.format == AudioFormatSniffer.Format.M4A_HE_AAC ?
+        check(d.builtin(), d.format == AudioFormatSniffer.Format.M4A_HE_AAC ?
                 "HE-AAC (SBR/PS) is unsupported" : "Use Etched's native decoder");
         return d;
     }

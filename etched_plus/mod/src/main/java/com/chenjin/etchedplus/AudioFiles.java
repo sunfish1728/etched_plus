@@ -34,7 +34,10 @@ public final class AudioFiles {
                         || !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) continue;
                 Path realChild = p.toRealPath(LinkOption.NOFOLLOW_LINKS);
                 if (!realDir.equals(realChild.getParent())) continue;
-                Files.deleteIfExists(p);
+                try { Files.deleteIfExists(p); }
+                catch (IOException locked) {
+                    com.mojang.logging.LogUtils.getLogger().warn("Cannot remove leftover file {} ({})",p.getFileName(),locked.getClass().getSimpleName());
+                }
             }
         }
     }

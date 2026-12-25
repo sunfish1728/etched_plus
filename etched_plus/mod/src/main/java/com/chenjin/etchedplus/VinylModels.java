@@ -2,6 +2,7 @@ package com.chenjin.etchedplus;
 
 import gg.moonflower.etched.common.item.EtchedMusicDiscItem;
 import gg.moonflower.etched.core.registry.EtchedItems;
+import net.minecraft.client.color.item.*;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.model.ItemOverrides;
 import net.minecraft.client.renderer.item.ItemProperties;
@@ -17,6 +18,7 @@ import net.minecraftforge.event.entity.player.ItemTooltipEvent;
 import net.minecraftforge.eventbus.api.*;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLClientSetupEvent;
+import net.minecraftforge.fml.util.ObfuscationReflectionHelper;
 import java.util.*;
 import com.chenjin.etchedplus.client.PatternAtlas;
 import net.minecraft.client.renderer.RenderType;
@@ -61,11 +63,44 @@ public final class VinylModels {
     public static void colors(RegisterColorHandlersEvent.Item event) {
         event.register((stack,index)->index==0?VinylData.pellet(stack).color():-1,DYED.get());
         event.register((stack,index)->{
+            if (index>=10) return tint(stack,index-10);
             var data=VinylData.read(stack.getTag());
             return index==0 && data.kind().equals("dyed")?data.color():-1;
         },HOT.get(),COLD.get(),ROUGH.get());
-        event.register((stack,index)->index!=0 || clear(stack)?-1:((DyeableLeatherItem)stack.getItem()).getColor(stack),
+        event.register((stack,index)->index>=10?tint(stack,index-10):index!=0 || clear(stack)?-1:((DyeableLeatherItem)stack.getItem()).getColor(stack),
                 EtchedItems.BLANK_MUSIC_DISC.get());
+        // Etched registers first (mods.toml: ordering AFTER etched). Its colours stay for everything else.
+        var disc=EtchedItems.ETCHED_MUSIC_DISC.get();
+        event.register(discColor(provider(event.getItemColors(),disc)),disc);
+    }
+    // Registered providers, not a hook on ItemColors.getColor: Embeddium and Rubidium call the provider directly.
+    static ItemColor discColor(ItemColor etched) {
+        return (stack,index)->{
+            if (index>=10) return tint(stack,index-10);
+            // display.color counts only on discs that went through this mod's steps.
+            if (index==0 && stack.hasTag() && stack.getTag().contains("etched_plus:vinyl")) {
+                var display=stack.getTagElement("display");
+                if (display!=null && display.contains("color",net.minecraft.nbt.Tag.TAG_ANY_NUMERIC))
+                    return display.getInt("color")&0xffffff;
+            }
+            return etched.getColor(stack,index);
+        };
+    }
+    private static ItemColor provider(ItemColors colors,Item item) {
+        try {
+            Map<?,ItemColor> all=ObfuscationReflectionHelper.getPrivateValue(ItemColors.class,colors,"f_92674_");
+            var found=all.get(net.minecraftforge.registries.ForgeRegistries.ITEMS.getDelegateOrThrow(item));
+            if (found!=null) return found;
+        } catch (RuntimeException changed) {
+            com.mojang.logging.LogUtils.getLogger().warn("Cannot read Etched's disc colours; using the same rule",changed);
+        }
+        return VinylModels::etchedColor;
+    }
+    // Etched 3.0.4's own provider.
+    static int etchedColor(ItemStack stack,int index) {
+        if (index==0) return EtchedMusicDiscItem.getDiscColor(stack);
+        if (index>2 || !EtchedMusicDiscItem.getPattern(stack).isColorable()) return -1;
+        return index==1 ? EtchedMusicDiscItem.getLabelPrimaryColor(stack) : EtchedMusicDiscItem.getLabelSecondaryColor(stack);
     }
     private static boolean clear(ItemStack stack) {
         return VinylData.body(stack.getTag()).kind().equals("clear");

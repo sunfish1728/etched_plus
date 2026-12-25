@@ -333,12 +333,11 @@ public final class ClientAudio {
                     if (!result.complete(handle.url())) handle.release().run();
                     return;
                 }
-                var d = new Download(++serial, hash, file, result, capacity);
-                window.enqueue(d.id);
+                var d = new Download(++serial, hash, file, capacity, System.nanoTime(), 0);
+                d.waiters.add(result);
                 pending.put(d.id, d);
-                known.add(d.id);
                 d.watch();
-                pump();
+                begin(d);
             } catch (Exception ex) { result.completeExceptionally(ex); }
         });
         try { return result.get(30, TimeUnit.MINUTES); }
@@ -363,6 +362,15 @@ public final class ClientAudio {
                 return;
             }
         });
+    }
+
+    private void begin(Download d) {
+        if (pending.get(d.id) != d) return; // cancelled or disconnected during the pause
+        try {
+            window.enqueue(d.id);
+            known.add(d.id);
+            pump();
+        } catch (IOException ex) { d.fail(ex); }
     }
 
     private void pump() {
@@ -425,16 +433,19 @@ public final class ClientAudio {
         final String hash;
         final long capacity;
         AudioChunk.Assembly assembly;
-        final long start = System.nanoTime();
-        long last = start;
+        final long start;
+        final int retries;
+        long last;
         ScheduledFuture<?> timeout;
 
-        Download(long id, String hash, Path file, CompletableFuture<URL> result, long capacity) throws IOException {
+        Download(long id, String hash, Path file, long capacity, long start, int retries) {
             this.id = id;
             this.file = file;
-            waiters.add(result);
             this.hash = hash;
             this.capacity = capacity;
+            this.start = start;
+            this.retries = retries;
+            last = start;
         }
 
         void watch() {
@@ -445,8 +456,21 @@ public final class ClientAudio {
             }, 5, 5, TimeUnit.SECONDS);
         }
 
+        // A temporary failure retries one request for all listeners, under a new id so late packets are ignored.
         void fail(Exception ex) {
+            boolean again = pending.get(id) == this && current == ClientAudio.this && DownloadRetry.allowed(retries, ex)
+                    && System.nanoTime() - start < TimeUnit.MINUTES.toNanos(29);
             close(false);
+            waiters.removeIf(CompletableFuture::isDone);
+            if (again && !waiters.isEmpty()) {
+                var next = new Download(++serial, hash, file, capacity, start, retries + 1);
+                next.waiters.addAll(waiters);
+                waiters.clear();
+                pending.put(next.id, next);
+                next.watch();
+                IO.schedule(() -> begin(next), DownloadRetry.pauseMillis(retries, Math.random()), TimeUnit.MILLISECONDS);
+                return;
+            }
             waiters.forEach(w -> w.completeExceptionally(ex));
         }
 

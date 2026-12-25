@@ -17,6 +17,18 @@ abstract class OnlineAudioMixin {
     @Shadow(remap=false)
     private static AudioStream getStream(AudioStream stream, Sound sound) { throw new AssertionError(); }
 
+    // Last check before the sound engine. OpenAL refuses other formats with an unchecked exception inside
+    // Channel.attachBufferStream, and that channel is then never released. Closing first makes Etched's
+    // reset() fail, so it reports the disc as failed instead of trying the same bytes as MP3.
+    @Inject(method="getStream(Lnet/minecraft/client/sounds/AudioStream;Lnet/minecraft/client/resources/sounds/Sound;)Lnet/minecraft/client/sounds/AudioStream;",
+            at=@At("HEAD"), remap=false, require=0)
+    private static void etchedPlus$guard(AudioStream source, Sound sound, CallbackInfoReturnable<AudioStream> result) {
+        if (PcmDecoder.playable(source.getFormat())) return;
+        var unsupported=new IOException("Unsupported PCM format: "+source.getFormat());
+        try { source.close(); } catch (IOException close) { unsupported.addSuppressed(close); }
+        throw new UncheckedIOException(unsupported);
+    }
+
     // Both the native probes and our early return call this helper after choosing a decoder.
     @Inject(method="getStream(Lnet/minecraft/client/sounds/AudioStream;Lnet/minecraft/client/resources/sounds/Sound;)Lnet/minecraft/client/sounds/AudioStream;",
             at=@At("RETURN"), remap=false, require=0, cancellable=true)

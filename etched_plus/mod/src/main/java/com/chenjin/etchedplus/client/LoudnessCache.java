@@ -9,7 +9,7 @@ import java.util.concurrent.*;
 import java.util.zip.CRC32;
 
 final class LoudnessCache {
-    private static final int VERSION=2, SIZE=40;
+    private static final int VERSION=3, SIZE=40;
     private static final Result NONE=new Result(Double.NEGATIVE_INFINITY,0);
     private static final ThreadPoolExecutor WORKER=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(64), r -> {

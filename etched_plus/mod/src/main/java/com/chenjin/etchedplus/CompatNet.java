@@ -8,7 +8,8 @@ import net.minecraftforge.network.simple.SimpleChannel;
 /**
  * Optional side channel (separate from the audio protocol, so 0.10.0 peers still connect): each side
  * says whether it can run the Etched Plus etching flow. Server sends first on login, the client answers.
- * Legacy peers require intact local hooks. Only the first reply for this connection is accepted.
+ * Legacy peers require intact local hooks. Only the first reply for this connection is accepted, however late:
+ * a client can be busy for a long time after login. Until then its etching table stays closed (EtchJobs.open).
  */
 public final class CompatNet {
     private static final String VERSION = "1";
@@ -63,12 +64,6 @@ public final class CompatNet {
         try {
             if (channel.isRemotePresent(player.connection.connection)) {
                 pending.put(player.getUUID(),player.connection.connection);
-                var connection=player.connection.connection;
-                java.util.concurrent.CompletableFuture.delayedExecutor(20,java.util.concurrent.TimeUnit.SECONDS)
-                        .execute(()->player.server.execute(()->{
-                            if (waiting(player) && connection.isConnected())
-                                connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.timeout","Etched Plus negotiation timed out"));
-                        }));
                 channel.send(PacketDistributor.PLAYER.with(() -> player), new Hello(EtchCompat.etchingSupported()));
             } else if (!EtchCompat.etchingSupported()) {
                 player.connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.client","Etched Plus requires client 0.10.1+ for fallback"));

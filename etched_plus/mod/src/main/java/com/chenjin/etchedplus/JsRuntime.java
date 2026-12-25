@@ -6,6 +6,7 @@ import java.io.*;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Pattern;
 import java.util.zip.ZipInputStream;
 
 final class JsRuntime implements Runnable {
@@ -55,24 +56,43 @@ final class JsRuntime implements Runnable {
         if (platform==null) throw new IOException("Unsupported Deno OS");
         return "deno-"+cpu+"-"+platform+".zip";
     }
+    /** The published file is wrong. Trying again soon cannot help. */
+    static final class Invalid extends IOException {
+        Invalid(String reason) { super(reason); }
+    }
+    private static final Pattern DIGEST=Pattern.compile("(?<![a-zA-Z0-9])[a-fA-F0-9]{64}(?![a-zA-Z0-9])");
+    private static final Pattern LISTED=Pattern.compile("[a-fA-F0-9]{64}(?:\\s+\\*?(\\S+))?");
+    // Deno's Windows files are PowerShell Get-FileHash output. Long values may continue on an indented line.
+    private static final Pattern HASH=Pattern.compile("(?m)^Hash\\s*:\\s*[a-fA-F0-9]{64}\\s*$");
+    private static final Pattern FILE=Pattern.compile("(?m)^Path\\s*:\\s*(?:.*[\\\\/])?([^\\\\/\\r\\n]*?)\\s*$");
     static String checksum(String text,String name) throws IOException {
-        String[] parts=text.strip().split("\\s+\\*?",2);
-        if (!parts[0].matches("[a-fA-F0-9]{64}") || parts.length==2 && !parts[1].equals(name))
-            throw new IOException("Invalid Deno checksum");
-        return parts[0].toLowerCase(Locale.ROOT);
+        text=text.strip().replaceAll("\\r?\\n[ \\t]+(?=\\S)","");
+        var digest=DIGEST.matcher(text);
+        if (!digest.find()) throw new Invalid("Invalid Deno checksum");
+        String value=digest.group().toLowerCase(Locale.ROOT), file=null;
+        boolean known=!digest.find();
+        var listed=LISTED.matcher(text);
+        if (listed.matches()) file=listed.group(1);
+        else {
+            known&=HASH.matcher(text).find();
+            var path=FILE.matcher(text);
+            if (path.find()) file=path.group(1);
+        }
+        if (!known || file!=null && !file.equals(name)) throw new Invalid("Invalid Deno checksum");
+        return value;
     }
     static void unpack(InputStream input,String name,OutputStream output) throws IOException {
         try (var zip=new ZipInputStream(input)) {
             var entry=zip.getNextEntry();
             // Never resolve archive paths. Only a single top-level executable is allowed.
-            if (entry==null || !entry.getName().equals(name)) throw new IOException("Unexpected Deno zip entry");
+            if (entry==null || !entry.getName().equals(name)) throw new Invalid("Unexpected Deno zip entry");
             byte[] block=new byte[65536];
             long left=MAX;
             for (int n;(n=zip.read(block))!=-1;) {
-                if ((left-=n)<0) throw new IOException("Deno too large");
+                if ((left-=n)<0) throw new Invalid("Deno too large");
                 output.write(block,0,n);
             }
-            if (left==MAX || zip.getNextEntry()!=null) throw new IOException("Invalid Deno archive");
+            if (left==MAX || zip.getNextEntry()!=null) throw new Invalid("Invalid Deno archive");
         }
     }
     private static boolean usable(Path p) {
@@ -181,9 +201,16 @@ final class JsRuntime implements Runnable {
             } catch (Exception ex) {
                 detail=YtBinary.reason(ex);
                 if (!initialized || !auto || !usable(target)) choose(null,null);
-                next=auto && download ? System.currentTimeMillis()+delay*1000 : Long.MAX_VALUE;
-                LogUtils.getLogger().warn("Deno check failed ({})",ex.getClass().getSimpleName());
-                delay=Math.min(3600,delay*2);
+                boolean retry=auto && download;
+                String type=ex.getClass().getSimpleName();
+                LogUtils.getLogger().warn("Deno check failed ({})",detail.equals(type) ? type : type+": "+detail);
+                if (ex instanceof Invalid) {
+                    next=retry && hours>0 ? now+TimeUnit.HOURS.toMillis(hours) : Long.MAX_VALUE;
+                    delay=60;
+                } else {
+                    next=retry ? System.currentTimeMillis()+delay*1000 : Long.MAX_VALUE;
+                    delay=Math.min(3600,delay*2);
+                }
             }
         } finally {
             State state=mode.equalsIgnoreCase("none")?State.DISABLED:!name().isEmpty()?State.READY:
@@ -220,7 +247,7 @@ final class JsRuntime implements Runnable {
             try (var out=Files.newOutputStream(zip)) {
                 if (!tag.equals(releases.fetch(BASE,name,out,128L<<20))) throw new IOException("Deno release changed");
             }
-            if (!expected.equals(hash(zip,128L<<20))) throw new IOException("Deno SHA-256 mismatch");
+            if (!expected.equals(hash(zip,128L<<20))) throw new Invalid("Deno SHA-256 mismatch");
             Path tmp=Files.createTempFile(bin,"deno-bin-", ".tmp");
             try {
                 try (var out=Files.newOutputStream(tmp)) {

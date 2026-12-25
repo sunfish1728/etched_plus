@@ -75,10 +75,13 @@ final class AudioStore {
     void closing() { closing=true; }
     private long lastFlush = System.nanoTime();
 
-    private static void cleanTemp(Path folder) throws IOException {
-        AudioFiles.cleanParts(folder);
-        AudioFiles.clean(folder, java.util.regex.Pattern.compile(
-                "(?:import|index)-[0-9]+[.]tmp|online-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}[.][A-Za-z0-9._-]+"));
+    // Leftovers must never keep the store from loading.
+    private static void cleanTemp(Path folder) {
+        try {
+            AudioFiles.cleanParts(folder);
+            AudioFiles.clean(folder, java.util.regex.Pattern.compile(
+                    "(?:import|index)-[0-9]+[.]tmp|online-[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}[.][A-Za-z0-9._-]+"));
+        } catch (IOException | DirectoryIteratorException ex) { LogUtils.getLogger().warn("Cannot clean temporary audio files", ex); }
     }
 
     record Entry(String hash, String ext, long size, String originalName, String title,
@@ -148,7 +151,7 @@ final class AudioStore {
     // M13 limits. A bad record is dropped, never allowed to take the whole index down.
     static final int MAX_ENTRIES = 100_000, MAX_ALIASES = 32;
     private static final long MAX_INDEX_BYTES = 128L << 20, QUARANTINE_MS = 7L * 24 * 3600 * 1000;
-    private record Loaded(Map<String, Entry> data, boolean trusted) {}
+    private record Loaded(Map<String, Entry> data, boolean trusted, boolean recovered) {}
 
     private static String text(String value, String fallback, int max) {
         if (value == null || value.isBlank()) return fallback;
@@ -191,12 +194,16 @@ final class AudioStore {
             if (e == null || data.putIfAbsent(e.hash, e) != null) trusted = false;
         }
         if (!trusted) LogUtils.getLogger().error("Audio index {} had invalid or duplicate records that were ignored", file);
-        return new Loaded(data, trusted);
+        return new Loaded(data, trusted, false);
     }
 
     private Loaded load() throws IOException {
-        if (Files.notExists(index, LinkOption.NOFOLLOW_LINKS)) return new Loaded(new HashMap<>(), true);
         var backup = dir.resolve("index.json.bak");
+        if (Files.notExists(index, LinkOption.NOFOLLOW_LINKS)) {
+            if (unused()) return new Loaded(new HashMap<>(), true, false);
+            LogUtils.getLogger().error("Audio index {} is missing although this world has stored audio; trying the previous version", index);
+            return previous(backup);
+        }
         try {
             var loaded = parse(index);
             if (loaded.trusted) {
@@ -208,11 +215,39 @@ final class AudioStore {
             LogUtils.getLogger().error("Audio index {} is damaged; keeping a copy and trying the previous version", index, bad);
             try { Files.move(index, dir.resolve("index.json.corrupt-" + System.currentTimeMillis()), StandardCopyOption.REPLACE_EXISTING); }
             catch (IOException ex) { LogUtils.getLogger().warn("Cannot set damaged index aside", ex); }
-            try {
-                if (Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) return new Loaded(parse(backup).data, false);
-            } catch (IOException ex) { LogUtils.getLogger().error("Previous audio index is also unusable", ex); }
-            return new Loaded(new HashMap<>(), false);
+            return previous(backup);
         }
+    }
+
+    private Loaded previous(Path backup) {
+        try {
+            if (Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS)) return new Loaded(parse(backup).data, false, true);
+        } catch (IOException ex) { LogUtils.getLogger().error("Previous audio index is also unusable", ex); }
+        LogUtils.getLogger().error("No usable audio index in {}. Audio files are kept, but their discs stay silent until index.json is restored or the songs are added again", dir);
+        return new Loaded(new HashMap<>(), false, false);
+    }
+
+    /** True for a new world: no trace of an earlier index and no audio. */
+    private boolean unused() throws IOException {
+        try (var files = Files.newDirectoryStream(dir)) {
+            for (Path path : files) {
+                String name = path.getFileName().toString();
+                if (name.equals("index.json.bak") || name.startsWith("index.json.corrupt-") || AudioFiles.NAME.matcher(name).matches())
+                    return false;
+            }
+        } catch (DirectoryIteratorException ex) { throw ex.getCause(); }
+        return true;
+    }
+
+    // An index that was lost or damaged once may lack songs, also after it has been saved again.
+    // While this file exists, audio without an index entry stays where it is.
+    private boolean keepUnindexed(boolean trusted) {
+        Path marker = dir.resolve("keep-unindexed");
+        if (!Files.notExists(marker, LinkOption.NOFOLLOW_LINKS)) return true;
+        if (trusted) return false;
+        try { Files.createFile(marker); }
+        catch (IOException ex) { LogUtils.getLogger().warn("Cannot create {}", marker, ex); }
+        return true;
     }
 
     // Verify the file is a non-symlink regular file directly inside realDir (L07).
@@ -234,6 +269,25 @@ final class AudioStore {
             AudioFiles.publish(file, moved);
             Files.setLastModifiedTime(moved, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
         } catch (IOException ex) { LogUtils.getLogger().warn("Cannot quarantine {}", file, ex); }
+    }
+
+    // Songs set aside while the index was lost come back once it lists them again.
+    private void restoreQuarantined(Collection<Entry> known) {
+        var folder = dir.resolve("quarantine");
+        try {
+            if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS) || AudioFiles.isRedirectedDir(folder)
+                    || realDir == null || !realDir.equals(folder.toRealPath().getParent())) return;
+        } catch (IOException ex) { LogUtils.getLogger().warn("Cannot check audio quarantine", ex); return; }
+        for (Entry e : known) {
+            Path file = folder.resolve(e.name());
+            if (e.trashedAt > 0 || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.notExists(file(e), LinkOption.NOFOLLOW_LINKS)) continue;
+            try {
+                if (Files.size(file) != e.size || !AudioFiles.copyAndHash(file, OutputStream.nullOutputStream(), e.size).equals(e.hash)) continue;
+                AudioFiles.publish(file, file(e));
+                LogUtils.getLogger().info("Restored {} from quarantine", e.name());
+            } catch (IOException ex) { LogUtils.getLogger().warn("Cannot restore {} from quarantine", e.name(), ex); }
+        }
     }
 
     private void purgeQuarantine() {
@@ -468,7 +522,7 @@ final class AudioStore {
                 cleanTemp(dir);
                 if (dir.getFileName().toString().equals("audio")) cleanTemp(dir.resolveSibling("tmp"));
                 // Audio is published first. Only a cleanly parsed index in a non-redirected directory may set orphans aside.
-                if (loaded.trusted && !redirected) {
+                if (!keepUnindexed(loaded.trusted) && !redirected) {
                     try (var files = Files.newDirectoryStream(dir)) {
                         for (Path path : files) {
                             var name = path.getFileName().toString();
@@ -477,11 +531,16 @@ final class AudioStore {
                             var e = data.get(match.group(1));
                             if (e==null || !e.name().equals(name)) quarantine(path);
                         }
-                    }
+                    } catch (IOException | DirectoryIteratorException ex) { LogUtils.getLogger().warn("Cannot check for unused audio", ex); }
                 }
+                restoreQuarantined(data.values());
                 purgeQuarantine();
                 install(data);
                 recover(loaded.trusted);
+                if (loaded.recovered) {
+                    dirty = true;
+                    flush(System.nanoTime(), true);
+                }
                 return null;
             } catch (Exception ex) {
                 LogUtils.getLogger().error("Cannot load {}", index, ex);

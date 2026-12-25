@@ -236,6 +236,19 @@ tasks.register('phaseTwentyThreeBCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseTwentyThreeBCheck' }
 
+tasks.register('phaseTwentyFourBCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseTwentyFourBCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseTwentyFourBCheck' }
+tasks.register('phaseTwentyFourCCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath + configurations.loudnessNatives
+    mainClass = 'com.chenjin.etchedplus.client.PhaseTwentyFourCCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseTwentyFourCCheck' }
+
 // Standalone Forge lacks the launch-time event transformations. Use the local
 // vanilla classes for the inventory and NBT checks only, without a game launch.
 def fgCache = new File(gradle.gradleUserHomeDir, 'caches/minecraftforge/forgegradle')
@@ -259,7 +272,18 @@ def prepareVanilla = tasks.register('preparePhaseSevenClasses', JavaExec) {
         args '--input', source.singleFile, '--output', vanillaClasses.get().asFile, '--map', names.singleFile, '--threads', '2'
     }
 }
-tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck','phaseTenCheck'] }.configureEach {
+tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck','phaseTenCheck','phaseTwentyFourBCheck'] }.configureEach {
     dependsOn prepareVanilla
     classpath = files(vanillaClasses) + classpath
 }
+
+// Loads the mod with only what a dedicated server has: Forge, Etched and the libraries inside the vanilla server.jar.
+tasks.register('phaseTwentyFourACheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseTwentyFourACheck'
+    enableAssertions = true
+    workingDir = projectDir
+    args new File(fgCache, "mavenizer/caches/minecraft_tasks/${minecraft_version}/server.jar"),
+            new File(fgCache, "mavenizer/caches/maven/forge/net/minecraftforge/forge/${minecraft_version}-${forge_version}/forge-${minecraft_version}-${forge_version}-userdev.jar")
+}
+tasks.named('check') { dependsOn 'phaseTwentyFourACheck' }

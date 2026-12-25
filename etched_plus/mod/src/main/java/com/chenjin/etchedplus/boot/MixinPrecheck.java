@@ -36,16 +36,19 @@ public final class MixinPrecheck {
             Map.entry("RadioMenuMixin", List.of("captureRadio")),
             Map.entry("RadioBlockEntityMixin", List.of("loadSource","saveSource","resetSource")),
             Map.entry("EtchingMenuMixin", List.of("vinyl", "lock", "quick", "reset", "start", "idle", "ready",
-                    "url", "change", "tracks", "status", "disc", "label", "removed", "closed")),
+                    "url", "change", "tracks", "status", "music", "disc", "label", "removed", "closed")),
             Map.entry("EtchingScreenMixin", List.of("editable", "boxFocus", "screenFocus", "keepInput",
                     "keepTypedUrl", "drawX", "drawY", "clickX", "clickY", "arrow", "cross")),
-            Map.entry("OnlineAudioMixin", List.of("claim", "decode", "normalize")),
+            Map.entry("OnlineAudioMixin", List.of("claim", "decode", "guard", "normalize")),
             Map.entry("RawAudioSourceMixin", List.of("freshStream")),
+            Map.entry("Mp3InputStreamMixin", List.of("samples")),
+            Map.entry("SoundTrackerMixin", List.of("failed")),
             Map.entry("HopperMixin", List.of("pickup")),
             Map.entry("FurnaceMixin", List.of("remove", "removeNoUpdate")),
             Map.entry("DiscRecipeMixin", List.of("recipes")),
             Map.entry("PatternAtlasMixin", List.of("shade")),
-            Map.entry("PatternTintMixin", List.of("tint")),
+            Map.entry("BackpackDiscMixin", List.of("length")),
+            Map.entry("SoundGainMixin", List.of("playGain", "refreshGain")),
             Map.entry("SoundEngineMixin", List.of("playStart", "playEnd", "volumeStart", "volumeEnd", "records")),
             Map.entry("ChannelMixin", List.of("gain")));
     /** Methods merged (not injected) into the target; their presence is the proof of application. */
@@ -97,6 +100,16 @@ public final class MixinPrecheck {
                 case "EtchingScreenMixin" -> screen(target, problems);
                 case "OnlineAudioMixin" -> audio(target, problems);
                 case "RawAudioSourceMixin" -> raw(target, problems);
+                case "Mp3InputStreamMixin" -> {
+                    var fill = need(target, "fillBuffer", "()Z", problems);
+                    if (fill != null && count(fill, "gg/moonflower/etched/javazoom/jl/decoder/SampleBuffer", "getBuffer", "()[S") != 1)
+                        problems.add("fillBuffer no longer reads one SampleBuffer");
+                }
+                case "SoundTrackerMixin" -> {
+                    if (target.fields.stream().noneMatch(f -> f.name.equals("FAILED_URLS") && f.desc.equals("Ljava/util/Set;")
+                            && (f.access & Opcodes.ACC_STATIC) != 0)) problems.add("missing field FAILED_URLS");
+                    if (method(target, "<clinit>", "()V") == null) problems.add("missing static initializer");
+                }
                 default -> { }
             }
         } catch (RuntimeException unexpected) {
@@ -120,8 +133,15 @@ public final class MixinPrecheck {
                 expect(target, null, PRODUCE_DESC, "label",1,problems);
                 expect(target, null, PRODUCE_DESC, "tracks",1,problems);
                 expect(target, null, PRODUCE_DESC, "status",1,problems);
+                expect(target, null, PRODUCE_DESC, "music",1,problems);
                 expect(target, null, PRODUCE_DESC, "url",8,problems);
                 expect(target, null, LOADER_DESC, "url",1,problems);
+            }
+            // Each path exactly once: a second hook would scale the gain twice.
+            if (problems.isEmpty() && mixin.equals("SoundGainMixin")) {
+                expect(target, "m_120312_", null, "playGain",1,problems);
+                expect(target, "m_120326_", null, "refreshGain",1,problems);
+                expect(target, "m_120279_", null, "refreshGain",1,problems);
             }
             for (String merged : MERGED.getOrDefault(mixin, List.of()))
                 if (target.methods.stream().noneMatch(m -> m.name.equals(merged)))
@@ -172,6 +192,9 @@ public final class MixinPrecheck {
                 p.add("result supplier no longer calls Cache.get");
             if (!invokes(produce, MENU, "checkStatus", "(Ljava/lang/String;)V"))
                 p.add("result supplier no longer calls checkStatus");
+            if (count(produce, "gg/moonflower/etched/common/item/EtchedMusicDiscItem", "setMusic",
+                    "(" + STACK + "[Lgg/moonflower/etched/api/record/TrackData;)V") != 1)
+                p.add("result supplier no longer calls setMusic");
             if (urlReads(produce)!=8) p.add("result supplier no longer reads url");
         }
         lambda(c, SETUP_LAMBDA, READY_DESC, "result consumer", p);

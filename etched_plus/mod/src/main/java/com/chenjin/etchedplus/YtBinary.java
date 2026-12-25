@@ -145,9 +145,13 @@ final class YtBinary implements AutoCloseable {
     String probeVersion(String path) {
         long stamp=0;
         Process proc=null;
+        RunFolder temp=null;
         try {
             stamp=readStamp(null);
-            proc=new ProcessBuilder(path,"--version").redirectErrorStream(true).start();
+            var builder=new ProcessBuilder(path,"--version").redirectErrorStream(true);
+            try { temp=new RunFolder(bin); temp.use(builder); }
+            catch (IOException readOnly) { /* a configured executable works without our folder */ }
+            proc=builder.start();
             proc.getOutputStream().close();
             try (var output=proc.getInputStream()) {
                 if (proc.waitFor(5,TimeUnit.SECONDS) && proc.exitValue()==0) {
@@ -159,10 +163,9 @@ final class YtBinary implements AutoCloseable {
         } catch (InterruptedException ex) { Thread.currentThread().interrupt(); }
         catch (IOException ignored) { /* version unavailable */ }
         finally {
-            if (proc!=null && proc.isAlive()) {
-                terminating(proc.toHandle());
-                proc.destroyForcibly();
-            }
+            var tree=proc==null ? List.<ProcessHandle>of() : RunFolder.tree(proc);
+            if (proc!=null && proc.isAlive()) OnlineDownloader.killSignals(proc);
+            if (temp!=null) temp.release(tree);
             if (stamp!=0) use.unlockRead(stamp);
         }
         return "";
@@ -195,6 +198,7 @@ final class YtBinary implements AutoCloseable {
         timer.setRemoveOnCancelPolicy(true);
         try { AudioFiles.clean(this.bin, java.util.regex.Pattern.compile("(download|release|deno-(zip|bin|state))-[0-9]+[.]tmp")); }
         catch (IOException ex) { LogUtils.getLogger().warn("Cannot clean yt-dlp update files",ex); }
+        RunFolder.sweep(this.bin);
         custom = !override.isBlank();
         this.auto = auto && !custom;
         this.hours = hours;
@@ -366,6 +370,9 @@ final class YtBinary implements AutoCloseable {
         if (location==null || location.isBlank()) throw new IOException("Missing redirect location");
         return uri.resolve(location);
     }
+    // Slow connections may take long. A transfer without data ends at the read timeout.
+    static final long TRANSFER=TimeUnit.MINUTES.toNanos(20);
+    private static final int STALL=30000;
     // Both latest/download redirects must identify the same tagged release.
     String fetch(String name, OutputStream out, long left) throws IOException {
         return fetch(BASE,name,out,left);
@@ -373,7 +380,7 @@ final class YtBinary implements AutoCloseable {
     String fetch(String base,String name,OutputStream out,long left) throws IOException {
         URI uri = URI.create(base+"latest/download/"+name);
         String release = null;
-        long deadline = System.nanoTime()+TimeUnit.SECONDS.toNanos(120);
+        long deadline = System.nanoTime()+TRANSFER;
         for (int i=0;i<6 && !closed;i++) {
             long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime());
             if (remainingMs<=0) throw new IOException("Release transfer timed out");
@@ -383,8 +390,9 @@ final class YtBinary implements AutoCloseable {
             var c = (HttpURLConnection)uri.toURL().openConnection();
             connections.add(c);
             try {
+                if (closed) throw new IOException("Release transfer aborted");
                 c.setConnectTimeout((int)Math.min(15000,remainingMs));
-                c.setReadTimeout((int)Math.min(30000,remainingMs));
+                c.setReadTimeout((int)Math.min(STALL,remainingMs));
                 c.setInstanceFollowRedirects(false);
                 int code = c.getResponseCode();
                 if (code>=300 && code<400) {
@@ -420,6 +428,10 @@ final class YtBinary implements AutoCloseable {
     public void close() {
         closed = true;
         timer.shutdownNow();
-        connections.forEach(HttpURLConnection::disconnect);
+        if (connections.isEmpty()) return;
+        // Disconnecting waits for a blocked read, so never do it on the server thread.
+        var abort=new Thread(()->connections.forEach(HttpURLConnection::disconnect),"Etched Plus update abort");
+        abort.setDaemon(true);
+        abort.start();
     }
 }

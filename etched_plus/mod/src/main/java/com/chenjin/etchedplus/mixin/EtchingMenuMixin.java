@@ -125,13 +125,16 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
             try {
                 if (source) {
                     var online=OnlineSource.menu(input,request);
-                    if (online!=null) return online.join();
+                    if (online!=null) return DiscMusic.prepare(online.join());
                     if (PlusSource.matches(input))
-                        return new PlusSource().resolveTracks(input,null,java.net.Proxy.NO_PROXY).toArray(TrackData[]::new);
+                        return DiscMusic.prepare(new PlusSource().resolveTracks(input,null,java.net.Proxy.NO_PROXY).toArray(TrackData[]::new));
                     return DATA_CACHE.get(input,()->OnlineSource.nativeTracks(input))
                             .copy().orTimeout(20,TimeUnit.SECONDS).join();
                 }
-                if (!local) OnlineSource.checkDirect(input);
+                if (!local) {
+                    OnlineSource.checkDirect(input);
+                    DiscMusic.probe(input,request::current);
+                }
                 return (TrackData[])null;
             } catch (IOException | ExecutionException ex) { throw new CompletionException(ex); }
         }).handleAsync((tracks,error)->{
@@ -224,6 +227,12 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
             return cache.get(key,loader);
         }
         return etchedPlus$resolved;
+    }
+    // Another mod's hook on TrackData.save must not download on the server thread during replay.
+    @Redirect(method=PRODUCE,at=@At(value="INVOKE",
+            target="Lgg/moonflower/etched/common/item/EtchedMusicDiscItem;setMusic(Lnet/minecraft/world/item/ItemStack;[Lgg/moonflower/etched/api/record/TrackData;)V"))
+    private void etchedPlus$music(ItemStack disc,TrackData[] tracks) {
+        DiscMusic.write(disc,tracks,etchedPlus$input!=null);
     }
     @Redirect(method=PRODUCE,at=@At(value="INVOKE",
             target="Lgg/moonflower/etched/common/menu/EtchingMenu;checkStatus(Ljava/lang/String;)V"))

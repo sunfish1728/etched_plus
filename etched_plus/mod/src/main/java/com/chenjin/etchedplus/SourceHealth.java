@@ -173,7 +173,7 @@ final class SourceHealth {
             public void stage(String key) {}
             public void percent(int n) {}
         };
-        try (var t=checks.acquire(UUID.randomUUID(),System.nanoTime()+TimeUnit.SECONDS.toNanos(30),()->true)) {
+        try (var t=checks.acquire(UUID.randomUUID(),System.nanoTime()+TimeUnit.SECONDS.toNanos(60),()->true)) {
             t.sourceValid=()->valid(work);
             t.remaining();
             String host="";

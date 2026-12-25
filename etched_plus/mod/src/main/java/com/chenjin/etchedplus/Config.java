@@ -1,12 +1,16 @@
 package com.chenjin.etchedplus;
 
 import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.core.file.CommentedFileConfig;
 import com.mojang.logging.LogUtils;
 import net.minecraftforge.common.ForgeConfigSpec;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
+import net.minecraftforge.fml.config.ConfigTracker;
 import net.minecraftforge.fml.config.ModConfig;
 import net.minecraftforge.fml.event.config.ModConfigEvent;
+import java.io.IOException;
+import java.nio.file.*;
 import java.util.List;
 
 public final class Config {
@@ -33,6 +37,9 @@ public final class Config {
     static final ForgeConfigSpec.IntValue HOURS;
     static final ForgeConfigSpec.ConfigValue<String> COOKIES;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXTRA;
+    // Only read by migrate(). Forge sends the whole server file to every client.
+    private static final ForgeConfigSpec.ConfigValue<String> OLD_COOKIES;
+    private static final ForgeConfigSpec.ConfigValue<List<? extends String>> OLD_EXTRA;
     public enum Eject { POP, INVENTORY }
     public static final ForgeConfigSpec.BooleanValue CONTINUE;
     public static final ForgeConfigSpec.BooleanValue ETCH, PREVIEW, PARTICLES;
@@ -84,8 +91,8 @@ public final class Config {
         AUTO = b.comment("Fetch yt-dlp automatically.").define("autoDownload", true);
         PATH = b.comment("Executable path (fully trusted by server operator). Empty selects the managed copy.").define("path", "");
         HOURS = b.comment("Update interval in hours.").defineInRange("autoUpdateHours", 24, 0, 8760);
-        COOKIES = b.comment("Optional cookies file path.").define("cookiesFile", "");
-        EXTRA = b.comment("Extra arguments, one per element. Dangerous flags (exec, output, config, etc.) are rejected.").defineListAllowEmpty("extraArgs", List.<String>of(), String.class::isInstance);
+        OLD_COOKIES = b.comment("Moved to config/etched_plus-common.toml. Leave empty: this file is sent to every player.").define("cookiesFile", "");
+        OLD_EXTRA = b.comment("Moved to config/etched_plus-common.toml. Leave empty: this file is sent to every player.").defineListAllowEmpty("extraArgs", List.<String>of(), String.class::isInstance);
         b.pop().push("transfer");
         CHUNK = b.comment("Maximum download payload per packet in KiB.").defineInRange("chunkSizeKB", 32, 1, 256);
         REQUESTS = b.comment("Download requests per second per connection, burst 8.").defineInRange("maxRequestsPerSecond", 4, 1, 128);
@@ -109,6 +116,11 @@ public final class Config {
 
         b = new ForgeConfigSpec.Builder();
         DISC_SMELTING = b.define("pressing.allowDiscSmelting",true);
+        b.push("ytdlp");
+        COOKIES = b.comment("Optional cookies file path. Used by the server or the single-player host, never sent to players.").define("cookiesFile", "");
+        EXTRA = b.comment("Extra arguments, one per element. Dangerous flags (exec, output, config, etc.) are rejected. Never sent to players.")
+                .defineListAllowEmpty("extraArgs", List.<String>of(), String.class::isInstance);
+        b.pop();
         COMMON = b.build();
 
         b = new ForgeConfigSpec.Builder();
@@ -169,6 +181,43 @@ public final class Config {
             LogUtils.getLogger().warn("Normalized non-boolean config {} ({}) to {}",
                     path, raw.getClass().getSimpleName(), coerced);
         }
+    }
+
+    /** Before players can join: move private yt-dlp settings out of the world's synchronised file. */
+    static void migrate() {
+        for (ModConfig config : ConfigTracker.INSTANCE.configSets().get(ModConfig.Type.SERVER)) {
+            // Values received from a server are not backed by a file and stay untouched.
+            if (config.getSpec() == SERVER && config.getConfigData() instanceof CommentedFileConfig file) migrate(file);
+        }
+    }
+
+    static void migrate(CommentedFileConfig file) {
+        try {
+            boolean cookies = !OLD_COOKIES.get().isBlank(), extra = !OLD_EXTRA.get().isEmpty();
+            if (!cookies && !extra) return;
+            Path path = file.getNioPath(), backup = path.resolveSibling(path.getFileName() + ".bak");
+            if (Files.exists(backup, LinkOption.NOFOLLOW_LINKS))
+                backup = path.resolveSibling(path.getFileName() + "." + System.currentTimeMillis() + ".bak");
+            Files.copy(path, backup);
+            // Save the new place first, so that a crash in between never loses a value.
+            if (cookies) move(OLD_COOKIES, COOKIES, COOKIES.get().isBlank());
+            if (extra) move(OLD_EXTRA, EXTRA, EXTRA.get().isEmpty());
+            COMMON.save();
+            if (cookies) OLD_COOKIES.set("");
+            if (extra) OLD_EXTRA.set(List.of());
+            file.save();
+            LogUtils.getLogger().info("Moved private yt-dlp settings from {} to the common config; the old file is kept as {}",
+                    path.getFileName(), backup.getFileName());
+        } catch (IOException | RuntimeException ex) {
+            LogUtils.getLogger().error("Cannot move ytdlp.cookiesFile and ytdlp.extraArgs out of the server config. They are still sent to players ({})",
+                    ex.getClass().getSimpleName());
+        }
+    }
+
+    private static <T> void move(ForgeConfigSpec.ConfigValue<T> from, ForgeConfigSpec.ConfigValue<T> to, boolean empty) {
+        if (empty) to.set(from.get());
+        else if (!from.get().equals(to.get()))
+            LogUtils.getLogger().warn("Ignored the old server value of {}: the common config already sets it", String.join(".", to.getPath()));
     }
 
     private static void sanitize(ModConfig config) {

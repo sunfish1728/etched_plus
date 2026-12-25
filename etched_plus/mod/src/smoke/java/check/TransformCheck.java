@@ -49,7 +49,28 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
             new ClassReader(in).accept(node,ClassReader.EXPAND_FRAMES);
         }
         if ("precheck".equals(mode) && name.replace('/','.').equals("gg.moonflower.etched.common.menu.EtchingMenu")) rename(node);
+        if (name.replace('/','.').equals("net.minecraft.client.sounds.SoundEngine")) sounds(node);
         return node;
+    }
+    // Here rather than on the transformed node: Mixin reads the class again to compute its locals.
+    private static void sounds(ClassNode node) {
+        String sound="Lnet/minecraft/client/resources/sounds/SoundInstance;";
+        for (var method:node.methods) {
+            if (method.desc.equals("("+sound+"Lnet/minecraft/client/sounds/ChannelAccess$ChannelHandle;)V")
+                    && calls(method).contains("calculateVolume")) method.name="m_120279_";
+            method.name=sounds(method.name,method.desc);
+            for (var insn:method.instructions) if (insn instanceof MethodInsnNode call && call.owner.equals(node.name))
+                call.name=sounds(call.name,call.desc);
+        }
+    }
+    private static String sounds(String name,String desc) {
+        return switch (name+desc) {
+            case "play(Lnet/minecraft/client/resources/sounds/SoundInstance;)V" -> "m_120312_";
+            case "calculateVolume(Lnet/minecraft/client/resources/sounds/SoundInstance;)F" -> "m_120327_";
+            case "calculateVolume(FLnet/minecraft/sounds/SoundSource;)F" -> "m_235257_";
+            case "tickNonPaused()V" -> "m_120326_";
+            default -> name;
+        };
     }
     public MixinEnvironment.Phase getInitialPhase() { return MixinEnvironment.Phase.DEFAULT; }
 
@@ -121,6 +142,24 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert hookAt>=0 && originalAt>hookAt : hook+" before "+original;
     }
 
+    /** Class bytes after our production mixins, for checks that run the transformed code. */
+    public static Map<String,byte[]> transform(String... names) throws Exception {
+        MixinBootstrap.init();
+        var env=MixinEnvironment.getDefaultEnvironment().setSide(MixinEnvironment.Side.CLIENT);
+        Mixins.addConfiguration("etched_plus.mixins.json");
+        var service=(TransformCheck)MixinService.getService();
+        var transformer=service.getInternal(IMixinTransformerFactory.class).createTransformer();
+        var classes=new HashMap<String,byte[]>();
+        for (String name:names) {
+            var node=service.getClassNode(name);
+            assert transformer.transformClass(env,name,node) : name;
+            var writer=new ClassWriter(ClassWriter.COMPUTE_MAXS);
+            node.accept(writer);
+            classes.put(name,writer.toByteArray());
+        }
+        return classes;
+    }
+
     public static void main(String[] args) throws Exception {
         if (args.length>0) { mode=args[0]; broken(); return; }
         MixinBootstrap.init();
@@ -143,6 +182,14 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert transformer.transformClass(env,name,node);
         assert node.methods.stream().flatMap(m->Arrays.stream(m.instructions.toArray()))
                 .anyMatch(i->i instanceof MethodInsnNode m && m.name.contains("etchedPlus$freshStream")) : "freshStream hook";
+        for (var hook:Map.of("gg.moonflower.etched.api.util.Mp3InputStream","etchedPlus$samples",
+                "gg.moonflower.etched.api.sound.SoundTracker","etchedPlus$failed").entrySet()) {
+            name=hook.getKey();
+            node=service.getClassNode(name);
+            assert transformer.transformClass(env,name,node) : name;
+            assert node.methods.stream().flatMap(m->Arrays.stream(m.instructions.toArray()))
+                    .filter(i->i instanceof MethodInsnNode m && m.name.contains(hook.getValue())).count()==1 : hook;
+        }
         for (var target : com.chenjin.etchedplus.boot.MixinStatus.TARGETS.entrySet())
             if (target.getKey().startsWith("Radio")) {
                 name=target.getValue().get(0);
@@ -252,8 +299,7 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         assert Arrays.stream(apply.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
                 && m.name.contains("etchedPlus$recipes"));
         for (var hook:List.of(
-                List.of("net.minecraft.client.renderer.texture.SpriteLoader","stitch","m_261295_","etchedPlus$shade"),
-                List.of("net.minecraft.client.color.item.ItemColors","getColor","m_92676_","etchedPlus$tint"))) {
+                List.of("net.minecraft.client.renderer.texture.SpriteLoader","stitch","m_261295_","etchedPlus$shade"))) {
             name=hook.get(0);
             node=service.getClassNode(name);
             var method=node.methods.stream().filter(m->m.name.equals(hook.get(1))).findFirst().orElseThrow();
@@ -262,26 +308,38 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
             assert Arrays.stream(method.instructions.toArray()).anyMatch(i->i instanceof MethodInsnNode m
                     && m.name.contains(hook.get(3))) : name;
         }
-        // Record volume: vanilla classes are renamed to the production SRG names first (joined.tsrg:
+        // Record volume: sounds() renames the vanilla class to the production SRG names first (joined.tsrg:
         // play c(SoundInstance)V = m_120312_, calculateVolume h(SoundInstance)F = m_120327_,
         // calculateVolume a(float,SoundSource)F = m_235257_).
         name="net.minecraft.client.sounds.SoundEngine";
         node=service.getClassNode(name);
-        var play=node.methods.stream().filter(m->m.name.equals("play")
+        var play=node.methods.stream().filter(m->m.name.equals("m_120312_")
                 && m.desc.equals("(Lnet/minecraft/client/resources/sounds/SoundInstance;)V")).findFirst().orElseThrow();
-        var volume=node.methods.stream().filter(m->m.name.equals("calculateVolume")
+        var volume=node.methods.stream().filter(m->m.name.equals("m_120327_")
                 && m.desc.equals("(Lnet/minecraft/client/resources/sounds/SoundInstance;)F")).findFirst().orElseThrow();
-        var calc=node.methods.stream().filter(m->m.name.equals("calculateVolume")
+        var calc=node.methods.stream().filter(m->m.name.equals("m_235257_")
                 && m.desc.equals("(FLnet/minecraft/sounds/SoundSource;)F")).findFirst().orElseThrow();
-        play.name="m_120312_";
-        volume.name="m_120327_";
-        calc.name="m_235257_";
         assert transformer.transformClass(env,name,node);
         // Each entry point pushes its instance before the vanilla code runs and pops it on return.
         before(play,"etchedPlus$playStart","playSound");
         before(volume,"etchedPlus$volumeStart","getVolume");
         assert calls(play).stream().anyMatch(c->c.contains("etchedPlus$playEnd")) : "play return";
         assert calls(volume).stream().anyMatch(c->c.contains("etchedPlus$volumeEnd")) : "volume return";
+        // The final value is scaled right after play() stores its channel gain (the float overload's result).
+        var stores=Arrays.stream(play.instructions.toArray()).filter(i->i instanceof MethodInsnNode m
+                && m.name.contains("etchedPlus$playGain")).toList();
+        assert stores.size()==1 : "play gain "+stores.size();
+        var kept=stores.get(0).getNext();
+        while (kept.getOpcode()<0) kept=kept.getNext();
+        int gainSlot=((VarInsnNode)kept).var;
+        var computed=Arrays.stream(play.instructions.toArray()).filter(i->i instanceof MethodInsnNode m
+                && m.name.equals("m_235257_")).findFirst().orElseThrow().getNext();
+        assert computed instanceof VarInsnNode v && v.getOpcode()==Opcodes.FSTORE && v.var==gainSlot : "wrong local";
+        // The other two paths: ticking sounds and a category volume change.
+        for (String path:List.of("m_120326_","m_120279_")) {
+            var refresh=calls(node.methods.stream().filter(m->m.name.equals(path)).findFirst().orElseThrow());
+            assert refresh.stream().filter(c->c.contains("etchedPlus$refreshGain")).count()==1 && !refresh.contains("m_120327_") : path;
+        }
         // The float overload scales the gain on return, after the vanilla clamp.
         assert calls(calc).stream().anyMatch(c->c.contains("etchedPlus$records")) : name;
         name="com.mojang.blaze3d.audio.Channel";
@@ -298,6 +356,7 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
             assert stream.methods.stream().anyMatch(m->m.name.equals(expected)) : expected;
         // Every mixin was verified by the config plugin after it applied.
         for (String mixin:com.chenjin.etchedplus.boot.MixinStatus.TARGETS.keySet())
+            if (!com.chenjin.etchedplus.boot.MixinStatus.OPTIONAL.contains(mixin))
             assert com.chenjin.etchedplus.boot.MixinStatus.OK.equals(com.chenjin.etchedplus.boot.MixinStatus.get(mixin))
                     : mixin+" "+com.chenjin.etchedplus.boot.MixinStatus.get(mixin);
         // Mismatching Etched builds, each in a fresh JVM (Mixin memoizes per-class state).

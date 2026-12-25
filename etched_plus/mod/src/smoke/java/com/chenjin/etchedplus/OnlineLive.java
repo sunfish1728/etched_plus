@@ -32,14 +32,23 @@ public final class OnlineLive {
     }
 
     public static void main(String[] args) throws Exception {
+        var data = com.electronwill.nightconfig.core.CommentedConfig.inMemory();
+        Config.SERVER.correct(data);
+        Config.SERVER.acceptConfig(data);
+        data = com.electronwill.nightconfig.core.CommentedConfig.inMemory();
+        Config.COMMON.correct(data);
+        Config.COMMON.acceptConfig(data);
         Path root = Files.createTempDirectory(Path.of("build").toAbsolutePath(),"live-");
         AudioStore store = new AudioStore(root.resolve("audio"));
         var binary = new YtBinary(Path.of(".gradle/online-bin"),"",true,24);
-        var options = new OnlineDownloader.Options(2,180,100L<<20,"",List.of());
+        var options = new OnlineDownloader.Options(10,180,100L<<20,"",List.of());
+        binary.start("auto",false);
+        int failures = 0;
         try (binary; var downloader = create(binary,root,store,args)) {
-            for (String url : List.of("https://www.youtube.com/watch?v=jNQXAC9IVRw",
+            for (String url : List.of("https://www.youtube.com/watch?v=jNQXAC9IVRw","https://www.youtube.com/watch?v=kJQP7kiw5Fk",
                     "https://www.bilibili.com/video/BV1ZE411S7NX?p=5")) {
                 System.out.println(url);
+                long began = System.nanoTime();
                 try {
                     var e = downloader.download(OnlineLink.parse(url),options,new OnlineDownloader.Progress() {
                         public void stage(String key) { System.out.println(key); }
@@ -56,9 +65,11 @@ public final class OnlineLive {
                         assert bytes>0;
                         System.out.println(e.name()+" PCM bytes="+bytes);
                     }
-                } catch (Exception ex) { ex.printStackTrace(); }
+                } catch (Exception ex) { failures++; ex.printStackTrace(); }
+                System.out.println("seconds="+(System.nanoTime()-began)/1_000_000_000);
                 System.out.println(binary.status());
             }
+            if (failures>0) throw new AssertionError("Failed live imports: "+failures);
         } finally {
             try (var paths = Files.walk(root)) {
                 for (var f : paths.sorted(Comparator.reverseOrder()).toList()) Files.delete(f);

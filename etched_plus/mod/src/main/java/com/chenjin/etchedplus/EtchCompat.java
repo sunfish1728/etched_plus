@@ -54,6 +54,10 @@ public final class EtchCompat {
         return ok;
     }
 
+    private static boolean exists(String type) {
+        return EtchCompat.class.getClassLoader().getResource(type.replace('.','/') + ".class") != null;
+    }
+
     private static void load(String mixin) {
         if (MixinStatus.CLIENT.contains(mixin) && !client()) return;
         for (String target : MixinStatus.TARGETS.getOrDefault(mixin, List.of())) {
@@ -91,8 +95,10 @@ public final class EtchCompat {
     }
 
     public static boolean decoder() { return supported("OnlineAudioMixin"); }
-    public static boolean patterns() { return supported("PatternAtlasMixin") && supported("PatternTintMixin"); }
-    public static boolean recordVolume() { return supported("SoundEngineMixin") && supported("ChannelMixin"); }
+    public static boolean patterns() { return supported("PatternAtlasMixin"); }
+    public static boolean recordVolume() { return (directGain() || supported("SoundEngineMixin")) && supported("ChannelMixin"); }
+    /** The gain is applied to the final channel volume; SoundEngineMixin then does nothing. */
+    public static boolean directGain() { return supported("SoundGainMixin"); }
 
     static void clientReport(UUID player, boolean supported) {
         if (supported) CLIENT_UNSUPPORTED.remove(player);
@@ -106,13 +112,16 @@ public final class EtchCompat {
             Map.entry("RadioMenuMixin", "radio imports"),
             Map.entry("RadioBlockEntityMixin", "radio imports and original links"),
             Map.entry("RawAudioSourceMixin", "independent streams for concurrent playback of the same track"),
+            Map.entry("Mp3InputStreamMixin", "correct speed of mono and low sample rate MP3"),
+            Map.entry("SoundTrackerMixin", "playing a disc again after its download failed (needs a new login)"),
             Map.entry("EtchingMenuMixin", "Etched Plus etching flow (Etched's original etching table is used; uploads still work)"),
             Map.entry("EtchingResultMixin", "Etched Plus etching flow (Etched's original etching table is used)"),
             Map.entry("EtchingScreenMixin", "Etched Plus etching panel (Etched's original screen is used)"),
             Map.entry("OnlineAudioMixin", "built-in decoder (only Etched's mp3/ogg/wav play)"),
             Map.entry("PatternAtlasMixin", "vinyl pattern rendering"),
-            Map.entry("PatternTintMixin", "vinyl pattern rendering"),
-            Map.entry("SoundEngineMixin", "record volume multiplier (vanilla volume)"),
+            Map.entry("BackpackDiscMixin", "real song length in backpack jukeboxes for older discs"),
+            Map.entry("SoundGainMixin", "record volume multiplier together with mods that replace the volume calculation"),
+            Map.entry("SoundEngineMixin", "fallback for the record volume multiplier"),
             Map.entry("ChannelMixin", "record volume multiplier (vanilla volume)"),
             Map.entry("DiscRecipeMixin", "pressing.allowDiscSmelting=false (Etched's disc smelting recipe stays)"),
             Map.entry("FurnaceMixin", "hot puck timer start on furnace extraction (starts on the next inventory tick)"),
@@ -132,6 +141,7 @@ public final class EtchCompat {
             var off = new LinkedHashSet<String>();
             for (String mixin : MixinStatus.TARGETS.keySet()) {
                 if (MixinStatus.CLIENT.contains(mixin) && !client) continue;
+                if (MixinStatus.OPTIONAL.contains(mixin) && MixinStatus.TARGETS.get(mixin).stream().noneMatch(EtchCompat::exists)) continue;
                 if (supported(mixin)) continue;
                 String status = MixinStatus.get(mixin);
                 failed.add(mixin + " [" + (status == null ? "not applied (see Mixin errors above)" : status) + "]");

@@ -2,7 +2,6 @@ package com.chenjin.etchedplus;
 
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import gg.moonflower.etched.common.item.EtchedMusicDiscItem;
 import gg.moonflower.etched.core.registry.EtchedItems;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
@@ -76,7 +75,7 @@ final class DiscCommands {
                             AudioStore.submit(() -> {
                                 try { return resolveImportPath(absolute,raw); }
                                 catch (IOException ex) { throw new java.util.concurrent.CompletionException(ex); }
-                            }).thenCompose(path -> store.add(path,title,capacity)).whenComplete((e, error) ->
+                            }).thenCompose(path -> store.add(path,title,capacity)).thenCompose(e -> DiscMusic.prepare(store,e)).whenComplete((e, error) ->
                                     server.execute(() -> {
                                         if (store != EtchedPlus.store || (player != null && server.getPlayerList().getPlayer(player.getUUID()) != player)) return;
                                         if (error != null) {
@@ -87,7 +86,7 @@ final class DiscCommands {
                                         var track = e.track();
                                         if (player != null) {
                                             var disc = new ItemStack(EtchedItems.ETCHED_MUSIC_DISC.get());
-                                            EtchedMusicDiscItem.setMusic(disc, title.isBlank() ? track : track.withTitle(title));
+                                            DiscMusic.write(disc, new gg.moonflower.etched.api.record.TrackData[]{title.isBlank() ? track : track.withTitle(title)}, true);
                                             if (!player.addItem(disc)) player.drop(disc, false);
                                         }
                                         source.sendSuccess(() -> Component.literal(track.url()), false);

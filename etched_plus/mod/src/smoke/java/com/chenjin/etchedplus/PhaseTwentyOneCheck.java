@@ -208,6 +208,9 @@ public final class PhaseTwentyOneCheck {
         var data=com.electronwill.nightconfig.core.CommentedConfig.inMemory();
         Config.SERVER.correct(data);
         Config.SERVER.acceptConfig(data);
+        var common=com.electronwill.nightconfig.core.CommentedConfig.inMemory();
+        Config.COMMON.correct(common);
+        Config.COMMON.acceptConfig(common);
         assert Config.bool(Config.DIRECT) && !Config.bool(Config.RELAY);
         Config.YOUTUBE.set(false);
         Config.RELAY.set(true);
@@ -250,6 +253,7 @@ public final class PhaseTwentyOneCheck {
         var yt=OnlineLink.parse(Fallbacks.YT);
         var bili=OnlineLink.parse(Fallbacks.BILI);
         String[] error={"failed"};
+        int[] refused={0};
         var opened=new CountDownLatch(1);
         var finish=new CountDownLatch(1);
         var probeStarted=new CountDownLatch(1);
@@ -285,6 +289,11 @@ public final class PhaseTwentyOneCheck {
                      }
                      assert t.attemptDeadline<t.deadline && t.remaining()>0;
                      events.add(client);
+                     if (refused[0]-->0) {
+                         assert log.plain && client.isEmpty();
+                         log.line("ERROR: unable to download video data: HTTP Error 403: Forbidden");
+                         throw new Failure("failed");
+                     }
                      log.extractor=true;
                      log.definitive=Fallbacks.definitive(error[0]);
                      throw new Failure(log.definitive?"failed":error[0]);
@@ -346,6 +355,16 @@ public final class PhaseTwentyOneCheck {
             assert entry.sources().containsKey(yt.id());
             assert entry.sources().get(yt.id()).seconds()==AudioFormatSniffer.relaySeconds(Path.of("src/smoke/resources/dash.mp4"),60,()->{});
             assert downloader.sources.snapshot(false).entries().get(0).health()==Health.BACKUP_ONLY;
+            long second=1_000_000_000L;
+            assert !OnlineDownloader.tooSlow(19*second,0,60*second) && OnlineDownloader.tooSlow(20*second,0,60*second);
+            assert !OnlineDownloader.tooSlow(20*second,50,60*second) && OnlineDownloader.tooSlow(20*second,20,60*second);
+            assert !OnlineDownloader.tooSlow(150*second,20,30*second);
+            // A refused link gets one more lookup without a JS runtime.
+            refused[0]=1;
+            events.clear();
+            var again=OnlineLink.parse("https://youtu.be/dQw4w9WgXcQ");
+            try { downloader.download(again,options,progress); } catch (Exception otherVideo) { /* the fake relay only knows one */ }
+            assert events.subList(0,4).equals(List.of("","","web_safari","tv")):events;
             error[0]="binaryFailed";
             entry=downloader.download(bili,options,progress);
             assert entry.sources().get(bili.id()).title().equals("five");

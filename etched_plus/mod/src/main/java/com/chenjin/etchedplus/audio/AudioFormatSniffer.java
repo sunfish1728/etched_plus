@@ -41,7 +41,7 @@ public final class AudioFormatSniffer {
         try {
             var source = new Source(input);
             var d = parse(source);
-            if (d.format != M4A_HE_AAC && d.format.builtin()) probeDecode(d);
+            if (d.format != M4A_HE_AAC && d.builtin()) probeDecode(d);
             return new Result(d.format,d.format==M4A_HE_AAC ? "HE-AAC (SBR/PS) is unsupported" : "OK",
                     d.rate,d.channels,d.durationMs);
         } catch (IOException | RuntimeException e) { return failure(e); }
@@ -70,6 +70,56 @@ public final class AudioFormatSniffer {
         return new PcmDecoder(s,f,rate,channels) {
             int frame() throws IOException { throw new IOException("No decoder for "+format); }
         };
+    }
+
+    /** Bytes the playback probe may look at. WAV chunks before "fmt " can take several KB. */
+    static final int PROBE=1<<16;
+
+    /** Playback probe: does the stream start as something we decode? Uploads use the strict {@link #parse}. */
+    static boolean claims(DataInputStream in) throws IOException {
+        int magic=in.readInt();
+        if (magic==0x52494646) return claimsWav(in);                     // RIFF
+        if (magic>>>8==0x494433 || magic>>>24==255) return false;        // ID3, MP3 frame
+        if (magic==0x664c6143 || magic==0x1a45dfa3) return true;         // fLaC, EBML
+        int second=in.readInt();
+        if (magic==0x464f524d) {                                         // FORM
+            int type=in.readInt();
+            return type==0x41494646 || type==0x41494643;                 // AIFF, AIFC
+        }
+        if (magic==0x4f676753) {                                         // OggS
+            in.skipNBytes(18);
+            in.skipNBytes(in.readUnsignedByte());
+            return in.readLong()==0x4f70757348656164L;                   // OpusHead
+        }
+        return second==0x66747970 || second==0x6d6f6f76 || second==0x66726565 || second==0x6d646174; // MP4 boxes
+    }
+
+    /** Claims the PCM layouts OpenAL cannot take, and refuses encodings that would leak a sound channel. */
+    private static boolean claimsWav(DataInputStream in) throws IOException {
+        in.readInt();
+        if (in.readInt()!=0x57415645) return false;                      // WAVE
+        for (long pos=12;pos<PROBE-64;) {
+            int id=in.readInt();
+            long size=Integer.reverseBytes(in.readInt()) & 0xffffffffL;
+            pos+=8;
+            if (id==0x666d7420) {                                        // "fmt "
+                int tag=Short.reverseBytes(in.readShort()) & 65535, channels=Short.reverseBytes(in.readShort()) & 65535;
+                long rate=Integer.reverseBytes(in.readInt()) & 0xffffffffL;
+                in.skipNBytes(6);
+                int bits=Short.reverseBytes(in.readShort()) & 65535;
+                // Float, A-law, mu-law and WAVE_FORMAT_EXTENSIBLE.
+                check(tag!=3 && tag!=6 && tag!=7 && tag!=0xfffe,"Unsupported WAV encoding");
+                return tag==1 && !(nativeWav(bits,channels) && rate>=1000 && rate<=384000);
+            }
+            size+=size&1;
+            if (id==0x64617461 || (pos+=size)>=PROBE-64) return false;   // "data"
+            in.skipNBytes(size);
+        }
+        return false;
+    }
+
+    private static boolean nativeWav(int bits, int channels) {
+        return (bits==8 || bits==16) && channels<=2;
     }
 
     static PcmDecoder parse(Source s) throws IOException {
@@ -119,7 +169,7 @@ public final class AudioFormatSniffer {
         String type=s.text(4);
         check(end<=s.length && (aiff ? type.equals("AIFF") || type.equals("AIFC") : type.equals("WAVE")),
                 "Truncated or invalid FORM/RIFF");
-        int channels=0, rate=0, bits=0;
+        int channels=0, rate=0, bits=0, align=0;
         long frames=0;
         while (s.pos+8<=end) {
             String id=s.text(4);
@@ -141,36 +191,50 @@ public final class AudioFormatSniffer {
                 check(size>=16 && s.le16()==1,"Expected PCM WAV");
                 channels=s.le16();
                 rate=(int)s.le32();
-                s.at(s.pos+6);
+                s.at(s.pos+4);
+                align=s.le16();
                 bits=s.le16();
             } else if (id.equals(aiff ? "SSND" : "data")) {
                 check(channels>0 && bits>=8 && bits<=32 && bits%8==0,"Invalid PCM layout");
                 int width=bits/8;
                 if (!aiff) {
                     check(size>=channels*width,"Empty WAV");
-                    var d=header(s,WAV,rate,channels);
+                    boolean etched=nativeWav(bits,channels);
+                    check(etched || align==channels*width,"Invalid PCM layout");
+                    var d=etched ? header(s,WAV,rate,channels)
+                            : samples(s,WAV,rate,channels,width,size/(channels*width));
                     d.durationMs=size*1000/(channels*width)/rate;
                     return d;
                 }
                 long offset=s.u32();
                 s.at(s.pos+4+offset);
                 check(frames>0 && frames*channels*width<=next-s.pos,"Truncated AIFF samples");
-                long total=frames;
-                return new PcmDecoder(s,AIFF,rate,channels) {
-                    long remaining=total;
-                    { durationMs=total*1000/this.rate; }
-                    int frame() throws IOException {
-                        int count=(int)Math.min(remaining,1024);
-                        allocate(count);
-                        for (int i=0;i<count*this.channels;i++)
-                            pcm[i]=(short)((int)s.uint(width) << (32-width*8) >> 16);
-                        remaining-=count;
-                        return count;
-                    }
-                };
+                return samples(s,AIFF,rate,channels,width,frames);
             }
             s.at(next+(size&1));
         }
         throw new IOException("Missing PCM samples");
+    }
+
+    /** Integer PCM of any width, reduced to 16 bits. WAV is little-endian, with unsigned 8-bit samples. */
+    private static PcmDecoder samples(Source s, Format format, int rate, int channels, int width, long total)
+            throws IOException {
+        boolean wav=format==WAV;
+        return new PcmDecoder(s,format,rate,channels) {
+            long remaining=total;
+            { durationMs=total*1000/this.rate; }
+            boolean builtin() { return true; }
+            int frame() throws IOException {
+                int count=(int)Math.min(remaining,1024);
+                allocate(count);
+                for (int i=0;i<count*this.channels;i++) {
+                    int x=(int)s.uint(width);
+                    x=wav && width>1 ? Integer.reverseBytes(x) : x << (32-width*8);
+                    pcm[i]=(short)((wav && width==1 ? x^0x80000000 : x) >> 16);
+                }
+                remaining-=count;
+                return count;
+            }
+        };
     }
 }

@@ -1,6 +1,7 @@
 package com.chenjin.etchedplus.client;
 
 import com.chenjin.etchedplus.Config;
+import com.chenjin.etchedplus.EtchCompat;
 import com.mojang.logging.LogUtils;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.resources.ResourceLocation;
@@ -52,8 +53,8 @@ public final class RecordGain {
     public static void push(byte kind,SoundInstance instance) {
         var stack=STACK.get();
         if (stack.size()>=MAX_DEPTH) stack.pollFirst();
-        // SoundEngineMixin/ChannelMixin incomplete: no entry is ever boosted (vanilla volume).
-        boolean boost=instance!=null && boosted(instance) && com.chenjin.etchedplus.EtchCompat.recordVolume();
+        // Never boosted when SoundGainMixin scales the final volume, or when hooks are missing (vanilla volume).
+        boolean boost=instance!=null && boosted(instance) && !EtchCompat.directGain() && EtchCompat.recordVolume();
         stack.addLast(new Entry(kind,instance==null ? 0 : System.identityHashCode(instance),boost));
     }
 
@@ -77,9 +78,18 @@ public final class RecordGain {
     public static float scale(float gain) { return scale(gain,SoundSource.RECORDS); }
 
     public static float scale(float gain,SoundSource source) {
-        if (source!=SoundSource.RECORDS || !Config.CLIENT.isLoaded()) return gain;
+        if (source!=SoundSource.RECORDS) return gain;
         var top=STACK.get().peekLast();
-        if (top==null || !top.boosted) return gain;
+        return top==null || !top.boosted ? gain : multiply(gain);
+    }
+
+    // SoundGainMixin: the final channel gain of one sound.
+    public static float direct(float gain,SoundInstance instance) {
+        return instance!=null && boosted(instance) && EtchCompat.directGain() && EtchCompat.recordVolume() ? multiply(gain) : gain;
+    }
+
+    private static float multiply(float gain) {
+        if (!Config.CLIENT.isLoaded()) return gain;
         double scale=Config.RECORD_VOLUME.get();
         if (scale==1.0) return gain;
         float result=(float)Math.max(0.0,gain*scale);
