@@ -2,13 +2,15 @@
 
 YouTube, Bilibili and local audio on [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) discs.
 
-Version: 0.14.1 (Beta) · Minecraft 1.20.1 Forge
+Version: 0.15.0 (Beta) · Minecraft 1.20.1 Forge
 
 ## Content
 - YouTube / Bilibili links → music discs; yt-dlp is downloaded automatically, with optional fallback sources
 - Upload local audio (15 MB by default); m4a / AAC-LC, Opus, FLAC and AIFF work without ffmpeg
 - Etching table with progress and a 20-second animation that carries on after the screen is closed
 - Links and uploads for the radio
+- Song library: search and reuse songs already on the server
+- Loudness normalization between songs
 - Vinyl pressing: coloured and clear vinyl, patterns, press templates
 - Old audio cleanup with a recoverable trash: `/etchedplus cleanup`
 
@@ -31,5 +33,7 @@ Etched 附属：把 YouTube、Bilibili 和本地音频做成唱片。
 
 - 自动下载 yt-dlp，支持上传 m4a、Opus、FLAC、AIFF
 - 关闭蚀刻台后继续蚀刻，收音机也能用
+- 歌曲库：搜索并重复使用服务器上的歌曲
+- 统一各歌曲音量
 - 黑胶压片、彩胶与纹路
 - 前置：Etched 3.0.4，服务器与客户端都要安装

@@ -50,11 +50,13 @@ public final class EtchedPlus {
                 UploadNetwork.login(player);
                 CompatNet.login(player);
                 RadioNet.login(player);
+                LibraryNet.login(player.connection.connection);
             }
         });
         events.addListener((net.minecraftforge.event.TickEvent.ServerTickEvent e) -> {
             if (e.phase == net.minecraftforge.event.TickEvent.Phase.END) {
                 RadioNet.tick();
+                LibraryNet.tick(e.getServer());
                 UploadNetwork.tick(e.getServer());
             }
         });
@@ -63,6 +65,7 @@ public final class EtchedPlus {
             var previous = store;
             if (previous!=null) previous.closing();
             store = null;
+            LibraryNet.stop();
             Network.stop();
             UploadNetwork.stop();
             if (previous!=null) previous.stop();
@@ -72,6 +75,7 @@ public final class EtchedPlus {
             if (e.getEntity() instanceof ServerPlayer player) {
                 OnlineSource.cancel(player);
                 CompatNet.logout(player);
+                LibraryNet.logout(player.connection.connection);
                 Network.logout(player.connection.connection);
                 UploadNetwork.logout(player.connection.connection);
             }
@@ -84,6 +88,7 @@ public final class EtchedPlus {
             CompatNet.register();
             ToolNet.register();
             SourceNet.register();
+            LibraryNet.register();
             UsageNet.register();
             RadioNet.register();
             // Load every mixin target now and log one line for anything that did not apply.

@@ -39,6 +39,11 @@ public final class AudioFiles {
         }
     }
 
+    /** The file is readable but certainly not the indexed audio. */
+    static final class Damaged extends IOException {
+        Damaged() { super("Audio size mismatch"); }
+    }
+
     /** Open a regular file once, verifying no symlink, directory containment, and exact size on the same handle. */
     static InputStream openVerified(Path expectedRealDir, Path file, long expectedSize) throws IOException {
         if (expectedRealDir == null || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
@@ -49,7 +54,7 @@ public final class AudioFiles {
         var channel = Files.newByteChannel(realFile, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
         try {
             if (expectedSize >= 0 && channel.size() != expectedSize)
-                throw new IOException("Audio size mismatch");
+                throw new Damaged();
             return Channels.newInputStream(channel);
         } catch (IOException | RuntimeException ex) {
             try { channel.close(); } catch (IOException close) { ex.addSuppressed(close); }

@@ -39,7 +39,7 @@ public final class MixinPrecheck {
                     "url", "change", "tracks", "status", "disc", "label", "removed", "closed")),
             Map.entry("EtchingScreenMixin", List.of("editable", "boxFocus", "screenFocus", "keepInput",
                     "keepTypedUrl", "drawX", "drawY", "clickX", "clickY", "arrow", "cross")),
-            Map.entry("OnlineAudioMixin", List.of("claim", "decode")),
+            Map.entry("OnlineAudioMixin", List.of("claim", "decode", "normalize")),
             Map.entry("RawAudioSourceMixin", List.of("freshStream")),
             Map.entry("HopperMixin", List.of("pickup")),
             Map.entry("FurnaceMixin", List.of("remove", "removeNoUpdate")),

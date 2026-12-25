@@ -25,7 +25,7 @@ import java.util.List;
 
 /**
  * Radio screen upgrade (phase 20). Layout relative to guiLeft/guiTop, window 176x{@link #H}:
- * title (8,6); tool LEDs + gear (136,3,35,14); URL field slot (7,17,144,16) with the paper field (8,18,142,14) and the
+ * title (8,6); song library button (120,3,14,14); tool LEDs + gear (136,3,35,14); URL field slot (7,17,144,16) with the paper field (8,18,142,14) and the
  * EditBox (10,21) 136 wide; upload button (152,17,16,16); status strip (7,35,162,15); Etched's Done button below the
  * window (replaced by an identical one that submits through {@link RadioClient}); failure guide left of the window.
  * Enter in the field tunes in and keeps the screen open (progress visible); Done tunes in and closes.
@@ -34,7 +34,7 @@ import java.util.List;
 public final class RadioPanel extends AbstractWidget {
     public static final int H=56;
     static final ResourceLocation TEX=new ResourceLocation("etched_plus","textures/gui/radio_panel.png");
-    static final int FIELD_W=136,STRIP_X=7,STRIP_Y=35,STRIP_W=162,STRIP_H=15,UPLOAD_X=152,UPLOAD_Y=17,TOOLS_X=136,TOOLS_Y=3;
+    static final int FIELD_W=136,STRIP_X=7,STRIP_Y=35,STRIP_W=162,STRIP_H=15,UPLOAD_X=152,UPLOAD_Y=17,TOOLS_X=136,TOOLS_Y=3,LIBRARY_X=120;
 
     /** Implemented by mixin/RadioScreenMixin on Etched's RadioScreen. */
     public interface Host {
@@ -116,6 +116,7 @@ public final class RadioPanel extends AbstractWidget {
         e.addListener(p);
         e.addListener(new Upload(p));
         e.addListener(new Tools(s));
+        e.addListener(new LibraryScreen.Entry(s.getGuiLeft()+LIBRARY_X,s.getGuiTop()+TOOLS_Y,p::editable,url->fill(s,url)));
         e.addListener(card=new Guide(p));
         ToolStatus.request();
     }
@@ -142,6 +143,13 @@ public final class RadioPanel extends AbstractWidget {
     }
 
     // ---- actions ------------------------------------------------------------------------------------------------
+    /** A song chosen in the library: same as typing its URL. Enter or Done then tunes in as usual. */
+    private static void fill(AbstractContainerScreen<?> s,String url) {
+        var p=panel;
+        if (p==null || p.screen!=s || Minecraft.getInstance().screen!=s || !p.editable()) return;
+        p.field.setValue(url);
+        s.setFocused(p.field);
+    }
     private BlockPos radio() { return RadioClient.position(); }
     private boolean editable() { return host.etchedPlus$canEdit() && radio()!=null; }
     private String input() { return field.getValue(); }

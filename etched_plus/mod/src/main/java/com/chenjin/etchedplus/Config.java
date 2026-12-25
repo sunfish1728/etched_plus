@@ -15,6 +15,7 @@ public final class Config {
     public static final long MB = 1024L * 1024;
 
     static final ForgeConfigSpec.BooleanValue ENABLED;
+    static final ForgeConfigSpec.BooleanValue LIBRARY, SHARE_UPLOADS;
     public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES;
     static final ForgeConfigSpec.IntValue MAX_FILE, LEVEL, QUOTA, COOLDOWN, CONCURRENT;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> FORMATS;
@@ -36,6 +37,8 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue CONTINUE;
     public static final ForgeConfigSpec.BooleanValue ETCH, PREVIEW, PARTICLES;
     public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME, RECORD_VOLUME;
+    public static final ForgeConfigSpec.BooleanValue NORMALIZE_LOUDNESS;
+    public static final ForgeConfigSpec.DoubleValue TARGET_LOUDNESS, MAX_LOUDNESS_BOOST;
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
     static final ForgeConfigSpec.IntValue PICKUP;
     public static final ForgeConfigSpec.BooleanValue PRESS_ENABLED, DISC_SMELTING;
@@ -59,6 +62,9 @@ public final class Config {
         TRASH = b.comment("Days to keep recoverable audio in trash before permanent removal.").defineInRange("trashDays", 30, 1, 3650);
         UNUSED = b.comment("Move audio to trash after this many days since addition or last request/cache playback, whichever is later. Zero disables automatic moves.")
                 .defineInRange("deleteUnusedAfterDays", 0, 0, 36500);
+        b.pop().push("library");
+        LIBRARY = b.define("enabled",true);
+        SHARE_UPLOADS = b.define("shareUploads",true);
         b.pop().push("online");
         ONLINE = b.comment("Enable online imports.").define("enabled", true);
         YOUTUBE = b.comment("Allow YouTube links.").define("allowYoutube", true);
@@ -119,13 +125,16 @@ public final class Config {
         FANCY_PARTICLES = b.define("fancyParticles",true);
         b.pop();
         b.push("audio");
+        NORMALIZE_LOUDNESS = b.define("normalizeLoudness",true);
+        TARGET_LOUDNESS = b.defineInRange("targetLoudness",-5.0,-24.0,-5.0);
+        MAX_LOUDNESS_BOOST = b.defineInRange("maxLoudnessBoostDb",6.0,0.0,12.0);
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
         CLIENT = b.build();
 
-        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, DIRECT, RELAY, AUTO_LIST, AUTO, AUTO_JS, ETCH, CONTINUE, PRESS_ENABLED);
+        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, DIRECT, RELAY, AUTO_LIST, AUTO, AUTO_JS, ETCH, CONTINUE, PRESS_ENABLED, LIBRARY, SHARE_UPLOADS);
         COMMON_BOOLS = List.of(DISC_SMELTING);
-        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES);
+        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, NORMALIZE_LOUDNESS);
     }
 
     public static boolean bool(ForgeConfigSpec.BooleanValue value) {

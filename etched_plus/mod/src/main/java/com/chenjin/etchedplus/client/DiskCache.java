@@ -11,9 +11,20 @@ import java.util.concurrent.*;
 final class DiskCache {
     private static final long GRACE_NANOS = TimeUnit.SECONDS.toNanos(30);
     final Path dir;
+    private final java.util.function.Consumer<String> onRemoval;
     private final Map<Path, Integer> leases = new ConcurrentHashMap<>();
     private final Map<Path, Long> recentlyUsed = new ConcurrentHashMap<>();
-    DiskCache(Path dir) { this.dir = dir; }
+    DiskCache(Path dir) { this(dir,hash -> {}); }
+
+    DiskCache(Path dir, java.util.function.Consumer<String> onRemoval) {
+        this.dir=dir;
+        this.onRemoval=onRemoval;
+    }
+
+    private void removed(Path file) {
+        LoudnessCache.remove(file);
+        onRemoval.accept(file.getFileName().toString().substring(0,64));
+    }
 
     void acquire(Path file) {
         Path key = file.toAbsolutePath().normalize();
@@ -45,6 +56,7 @@ final class DiskCache {
                 || !AudioFiles.copyAndHash(file, OutputStream.nullOutputStream(), limit)
                 .equals(file.getFileName().toString().substring(0, 64))) {
             Files.delete(file);
+            removed(file);
             return false;
         }
         Files.setLastModifiedTime(file, FileTime.fromMillis(System.currentTimeMillis()));
@@ -70,7 +82,10 @@ final class DiskCache {
         candidates.sort(Comparator.comparing(Cached::lastUsed));
         for (var old : candidates) {
             if (budget >= 0) break;
-            if (Files.deleteIfExists(old.path)) budget += old.size;
+            if (Files.deleteIfExists(old.path)) {
+                budget += old.size;
+                removed(old.path);
+            }
         }
         if (budget < 0) throw new IOException("Audio exceeds cache capacity");
     }

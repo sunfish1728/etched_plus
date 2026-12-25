@@ -57,6 +57,7 @@ final class AudioStore {
     private final Path dir, index;
     private volatile Path realDir;
     private volatile Map<String, Entry> entries = Map.of();
+    final LibraryIndex library = new LibraryIndex();
     private final CompletableFuture<Void> ready;
     private boolean dirty;
     private volatile boolean closing;
@@ -121,6 +122,7 @@ final class AudioStore {
         hasTrash = data.values().stream().anyMatch(e -> e.trashedAt>0);
         reported.keySet().retainAll(data.keySet());
         entries = new ConcurrentHashMap<>(data);
+        library.invalidate();
         bySource = Map.copyOf(lookup);
     }
 
@@ -132,8 +134,15 @@ final class AudioStore {
         try { return request(hash).join(); }
         catch (CompletionException ex) {
             if (ex.getCause() instanceof IOException && !entries.containsKey(hash)) return null;
-            throw new IOException("Cannot access stored audio",ex);
+            if (!(ex.getCause() instanceof AudioFiles.Damaged)) throw new IOException("Cannot access stored audio",ex);
         }
+        // Damaged: use another copy of the same video, else report a miss so a new download repairs it.
+        for (Entry other : entries.values())
+            if (!other.hash.equals(hash) && other.sources!=null && other.sources.containsKey(id)) {
+                try { return request(other.hash).join(); }
+                catch (CompletionException ignored) { /* try the next copy */ }
+            }
+        return null;
     }
 
     // M13 limits. A bad record is dropped, never allowed to take the whole index down.
@@ -294,6 +303,7 @@ final class AudioStore {
                 requested,e.uploader,e.sources,e.durationMs,trashed);
         if (trashed>0) hasTrash=true;
         entries.put(e.hash,changed);
+        library.invalidate();
         dirty = true;
         return changed;
     }
@@ -405,6 +415,7 @@ final class AudioStore {
                                         if (inTrash(e)) Files.delete(path);
                                         else if (!Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) throw new IOException("Trash unavailable");
                                         entries.remove(e.hash);
+                                        library.invalidate();
                                         dirty=true;
                                         purged++;
                                     }

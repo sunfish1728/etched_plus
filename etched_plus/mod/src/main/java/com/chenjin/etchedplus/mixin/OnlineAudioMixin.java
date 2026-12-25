@@ -17,6 +17,16 @@ abstract class OnlineAudioMixin {
     @Shadow(remap=false)
     private static AudioStream getStream(AudioStream stream, Sound sound) { throw new AssertionError(); }
 
+    // Both the native probes and our early return call this helper after choosing a decoder.
+    @Inject(method="getStream(Lnet/minecraft/client/sounds/AudioStream;Lnet/minecraft/client/resources/sounds/Sound;)Lnet/minecraft/client/sounds/AudioStream;",
+            at=@At("RETURN"), remap=false, require=0, cancellable=true)
+    private static void etchedPlus$normalize(AudioStream source, Sound sound, CallbackInfoReturnable<AudioStream> result) {
+        try {
+            if (sound instanceof AbstractOnlineSoundInstance.OnlineSound online)
+                result.setReturnValue(com.chenjin.etchedplus.client.ClientAudio.normalize(online.getURL(),result.getReturnValue()));
+        } catch (RuntimeException | LinkageError ignored) { /* keep Etched's stream */ }
+    }
+
     // Fail before Etched's probe try/catch can consume or close another player's stream.
     @Inject(method="/^lambda\\$getStream\\$\\d+$/ desc=/^\\(Lgg\\/moonflower\\/etched\\/api\\/sound\\/AbstractOnlineSoundInstance\\$OnlineSound;ZLnet\\/minecraft\\/client\\/resources\\/sounds\\/Sound;Ljava\\/io\\/InputStream;\\)Lnet\\/minecraft\\/client\\/sounds\\/AudioStream;$/",
             at=@At("HEAD"), remap=false, require=0)

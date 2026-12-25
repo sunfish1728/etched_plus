@@ -3,6 +3,8 @@ package com.chenjin.etchedplus.client;
 import com.chenjin.etchedplus.*;
 import gg.moonflower.etched.api.sound.AbstractOnlineSoundInstance;
 import net.minecraft.client.resources.sounds.Sound;
+import net.minecraft.client.sounds.AudioStream;
+import com.chenjin.etchedplus.audio.Loudness;
 import net.minecraft.client.resources.sounds.SoundInstance;
 import net.minecraft.network.Connection;
 import net.minecraftforge.api.distmarker.Dist;
@@ -30,9 +32,13 @@ public final class ClientAudio {
         t.setDaemon(true);
         return t;
     });
-    private static final DiskCache CACHE = new DiskCache(FMLPaths.GAMEDIR.get().resolve("etched_plus/cache"));
     private static volatile ClientAudio current;
+    private static final DiskCache CACHE = new DiskCache(FMLPaths.GAMEDIR.get().resolve("etched_plus/cache"),hash -> {
+        var session=current;
+        if (session!=null) session.loudness.remove(hash);
+    });
     private final Connection connection;
+    private final LoudnessCache loudness=new LoudnessCache();
     // All access to pending transfers and disk state runs on IO.
     private final Map<Long, Download> pending = new HashMap<>();
     // M08: network-thread view of live downloads and queued payload bytes. Anything unknown is dropped
@@ -91,6 +97,7 @@ public final class ClientAudio {
         var session = current;
         if (session == null) return;
         current = null;
+        session.loudness.cancel();
         Network.receiver = (connection, packet) -> {};
         PlusSource.shared = url -> false;
         PlusSource.client = (hash, ext) -> { throw new IOException("Disconnected"); };
@@ -233,6 +240,40 @@ public final class ClientAudio {
         if (session!=null) com.chenjin.etchedplus.UsageNet.play(session.connection,url);
     }
 
+    // Etched calls the factory from thenApplyAsync on the Minecraft worker pool.
+    public static AudioStream normalize(String url, AudioStream stream) {
+        var session=current;
+        if (session==null || !PlusSource.matches(url) || !Config.bool(Config.NORMALIZE_LOUDNESS)) return stream;
+        String name=url.substring(url.lastIndexOf('/')+1).toLowerCase(Locale.ROOT);
+        if (!AudioFiles.NAME.matcher(name).matches()) return stream;
+        String hash=name.substring(0,64);
+        CompletableFuture<Loudness.Result> result=session.loudness.lookup(hash);
+        if (result==null) {
+            // Etched's persistent cache may bypass PlusSource.resolve after a restart.
+            result=CompletableFuture.supplyAsync(()-> {
+                var existing=session.loudness.lookup(hash);
+                if (existing!=null) return existing;
+                Path file=CACHE.dir.resolve(name);
+                try {
+                    if (current==session && CACHE.hit(file,Config.CACHE.get()*Config.MB))
+                        session.loudness.verified(file,CACHE,IO);
+                } catch (IOException ignored) {}
+                return session.loudness.lookup(hash);
+            },IO).thenCompose(f->f==null ? CompletableFuture.completedFuture(null) : f);
+        }
+        try {
+            boolean wait=Thread.currentThread()!=soundThread && !net.minecraft.client.Minecraft.getInstance().isSameThread()
+                    && !Thread.currentThread().getName().startsWith("Sound");
+            var measured=wait ? result.get(3000,TimeUnit.MILLISECONDS) : result.getNow(null);
+            if (measured!=null && current==session)
+                return LoudnessStream.wrap(stream,measured.gainDb(Config.TARGET_LOUDNESS.get(),Config.MAX_LOUDNESS_BOOST.get(),
+                        stream.getFormat().getChannels()==1));
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        } catch (TimeoutException | ExecutionException ignored) {}
+        return stream;
+    }
+
     private void accept(Object packet) {
         long id, bytes = 0;
         if (packet instanceof Network.Failure failure) id = failure.id();
@@ -286,6 +327,7 @@ public final class ClientAudio {
                 }
                 long capacity = Config.CACHE.get() * Config.MB;
                 if (CACHE.hit(file, capacity)) {
+                    loudness.verified(file,CACHE,IO);
                     if (result.isDone()) return;
                     var handle = openUrl(file);
                     if (!result.complete(handle.url())) handle.release().run();
@@ -360,6 +402,7 @@ public final class ClientAudio {
             if (d.assembly.append(chunk)) {
                 CACHE.trim(Config.CACHE.get() * Config.MB - chunk.total(), null);
                 d.assembly.publish(d.file);
+                loudness.verified(d.file,CACHE,IO);
                 var waiters = new ArrayList<>(d.waiters);
                 d.close(true);
                 for (var w : waiters) {

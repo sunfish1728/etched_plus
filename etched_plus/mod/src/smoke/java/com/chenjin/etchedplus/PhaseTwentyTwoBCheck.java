@@ -57,6 +57,11 @@ public final class PhaseTwentyTwoBCheck {
         Path active=store.file(entry), trash=dir.resolve("trash").resolve(entry.name());
         assert Files.mismatch(input,trash)==-1;
         assert store.online("id").hash().equals(hash) && store.used(owner)==entry.size();
+        // A damaged file is a miss, so importing the video again repairs it.
+        Files.write(active,new byte[5]);
+        assert store.online("id")==null && store.snapshot().containsKey(hash);
+        store.add(input,"Test",Files.size(input),new AudioStore.Source("id","url","title","artist")).join();
+        assert Files.mismatch(input,active)==-1 && store.online("id").hash().equals(hash);
         store.stop();
         Files.move(active,trash);
         store=new AudioStore(dir);

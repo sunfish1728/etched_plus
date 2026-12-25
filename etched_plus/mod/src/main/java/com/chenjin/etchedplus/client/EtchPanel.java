@@ -67,7 +67,18 @@ public final class EtchPanel extends AbstractButton {
         }
         // Tool status lives in the title row, inside the window in both layouts.
         event.addListener(new ToolsButton(s));
+        event.addListener(new LibraryScreen.Entry(s.getGuiLeft()+LIBRARY.x(),s.getGuiTop()+LIBRARY.y(),()->fillable(s),url->fill(s,url)));
         ToolStatus.request();
+    }
+    /** Etched hides its URL field until the slots are filled when our etching flow is off. */
+    private static boolean fillable(EtchingScreen s) {
+        var box=UploadClient.field(s);
+        return box!=null && box.isVisible();
+    }
+    /** A song chosen in the library: same as typing its URL. */
+    private static void fill(EtchingScreen s,String url) {
+        var mc=Minecraft.getInstance();
+        if (mc.screen==s && mc.player!=null && mc.player.containerMenu==s.getMenu() && fillable(s)) UploadClient.field(s).setValue(url);
     }
     @SubscribeEvent public static void close(ScreenEvent.Closing e) {
         if (e.getScreen() instanceof EtchingScreen) latest=null;
