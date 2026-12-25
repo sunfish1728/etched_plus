@@ -22,7 +22,7 @@ final class AudioStore {
         t.setDaemon(true);
         return t;
     });
-    private static <T> CompletableFuture<T> submit(java.util.function.Supplier<T> job) {
+    static <T> CompletableFuture<T> submit(java.util.function.Supplier<T> job) {
         try { return CompletableFuture.supplyAsync(job, IO); }
         catch (RejectedExecutionException ex) { return CompletableFuture.failedFuture(ex); }
     }
@@ -82,7 +82,12 @@ final class AudioStore {
 
     record Entry(String hash, String ext, long size, String originalName, String title,
                  String artist, long addedTime, long lastRequestedTime, UUID uploader,
-                 Map<String, Source> sources, long durationMs) {
+                 Map<String, Source> sources, long durationMs, long trashedAt) {
+        long lastUse() { return Math.max(addedTime,lastRequestedTime); }
+        Entry(String hash,String ext,long size,String originalName,String title,String artist,long addedTime,
+              long lastRequestedTime,UUID uploader,Map<String,Source> sources,long durationMs) {
+            this(hash,ext,size,originalName,title,artist,addedTime,lastRequestedTime,uploader,sources,durationMs,0);
+        }
         Entry(String hash, String ext, long size, String originalName, String title,
               String artist, long addedTime, long lastRequestedTime, UUID uploader, Map<String,Source> sources) {
             this(hash,ext,size,originalName,title,artist,addedTime,lastRequestedTime,uploader,sources,-1);
@@ -113,6 +118,8 @@ final class AudioStore {
         var lookup = new HashMap<String,String>();
         for (Entry e : data.values()) if (e.sources != null)
             e.sources.keySet().forEach(id -> lookup.put(id, e.hash));
+        hasTrash = data.values().stream().anyMatch(e -> e.trashedAt>0);
+        reported.keySet().retainAll(data.keySet());
         entries = new ConcurrentHashMap<>(data);
         bySource = Map.copyOf(lookup);
     }
@@ -121,8 +128,12 @@ final class AudioStore {
         ready.join();
         String hash = bySource.get(id);
         Entry e = hash == null ? null : entries.get(hash);
-        return e != null && e.sources != null && e.sources.containsKey(id)
-                && safeFile(file(e)) && Files.size(file(e)) == e.size ? e : null;
+        if (e==null || e.sources==null || !e.sources.containsKey(id)) return null;
+        try { return request(hash).join(); }
+        catch (CompletionException ex) {
+            if (ex.getCause() instanceof IOException && !entries.containsKey(hash)) return null;
+            throw new IOException("Cannot access stored audio",ex);
+        }
     }
 
     // M13 limits. A bad record is dropped, never allowed to take the whole index down.
@@ -156,7 +167,7 @@ final class AudioStore {
         }
         String name = text(e.originalName, e.name(), 255);
         return new Entry(e.hash, e.ext, e.size, name, text(e.title, name, 256), text(e.artist, null, 256),
-                e.addedTime, e.lastRequestedTime, e.uploader, sources, e.durationMs);
+                e.addedTime, e.lastRequestedTime, e.uploader, sources, e.durationMs, Math.max(0,e.trashedAt));
     }
 
     private static Loaded parse(Path file) throws IOException {
@@ -234,8 +245,205 @@ final class AudioStore {
         } catch (IOException ex) { LogUtils.getLogger().warn("Cannot purge audio quarantine", ex); }
     }
 
+    static final long DAY = 86_400_000L;
+    long nextCleanup=System.nanoTime()+TimeUnit.MINUTES.toNanos(10);
+    private volatile boolean hasTrash;
+    boolean snapshotHasNoTrash() { return !hasTrash; }
+    private long epoch;
+    private boolean cleanupSafe;
+    private final Path trash;
+
+    private boolean safeTrash() throws IOException {
+        return !AudioFiles.isRedirectedDir(dir) && Files.isDirectory(trash,LinkOption.NOFOLLOW_LINKS)
+                && !AudioFiles.isRedirectedDir(trash) && realDir.equals(trash.toRealPath().getParent());
+    }
+
+    private boolean inTrash(Entry e) throws IOException {
+        Path path = trash.resolve(e.name());
+        return Files.isRegularFile(path,LinkOption.NOFOLLOW_LINKS) && Files.size(path)==e.size;
+    }
+
+    // Moves never remove the index record. After a crash the sole physical copy wins,
+    // with a fresh retention period if the timestamp had not reached disk yet.
+    private void recover(boolean trusted) {
+        try {
+            if (AudioFiles.isRedirectedDir(dir)) return;
+            Files.createDirectories(trash);
+            if (!safeTrash()) return;
+            long now = System.currentTimeMillis();
+            var marker = dir.resolve("usage-v1");
+            if (Files.notExists(marker,LinkOption.NOFOLLOW_LINKS)) {
+                Files.createFile(marker);
+                AudioFiles.forceDirectory(dir);
+            }
+            if (!Files.isRegularFile(marker,LinkOption.NOFOLLOW_LINKS)) return;
+            epoch = Files.getLastModifiedTime(marker,LinkOption.NOFOLLOW_LINKS).toMillis();
+            for (Entry e : entries.values()) {
+                if (e.trashedAt==0 && inTrash(e) && Files.notExists(file(e),LinkOption.NOFOLLOW_LINKS))
+                    update(e,e.lastRequestedTime,now);
+                else if (e.trashedAt>0 && safeFile(file(e)) && Files.size(file(e))==e.size
+                        && Files.notExists(trash.resolve(e.name()),LinkOption.NOFOLLOW_LINKS))
+                    update(e,now,0);
+            }
+            cleanupSafe = trusted && epoch>0;
+        } catch (IOException ex) { LogUtils.getLogger().warn("Audio cleanup disabled",ex); }
+    }
+
+    private Entry update(Entry e,long requested,long trashed) {
+        var changed = new Entry(e.hash,e.ext,e.size,e.originalName,e.title,e.artist,e.addedTime,
+                requested,e.uploader,e.sources,e.durationMs,trashed);
+        if (trashed>0) hasTrash=true;
+        entries.put(e.hash,changed);
+        dirty = true;
+        return changed;
+    }
+
+    private void move(Path from,Path to) throws IOException {
+        if (!Files.notExists(to,LinkOption.NOFOLLOW_LINKS)) throw new IOException("Destination occupied");
+        Files.move(from,to,StandardCopyOption.ATOMIC_MOVE);
+        AudioFiles.forceDirectory(trash);
+        AudioFiles.forceDirectory(dir);
+    }
+
+    // Store thread only. Unknown existence (including access denied) is never a miss.
+    Entry lookup(String hash) throws IOException {
+        Entry e=entries.get(hash);
+        if (e==null || e.trashedAt==0 && !Files.notExists(file(e),LinkOption.NOFOLLOW_LINKS)) return e;
+        if (Files.notExists(trash,LinkOption.NOFOLLOW_LINKS) && !AudioFiles.isRedirectedDir(dir))
+            Files.createDirectories(trash);
+        if (!safeTrash()) throw new IOException("Unsafe trash directory");
+        if (!Files.notExists(trash.resolve(e.name()),LinkOption.NOFOLLOW_LINKS)) {
+            if (e.trashedAt>0) return e;
+            if (!inTrash(e)) throw new IOException("Trash unavailable");
+            return update(e,e.lastRequestedTime,System.currentTimeMillis());
+        }
+        if (!Files.notExists(file(e),LinkOption.NOFOLLOW_LINKS)) {
+            try (var ignored=openStream(e)) { return update(e,System.currentTimeMillis(),0); }
+        }
+        var next=new HashMap<>(entries);
+        next.remove(hash);
+        save(next); // also rebuilds the source aliases
+        return null;
+    }
+
+    Entry reuse(Entry e) throws IOException {
+        return e.trashedAt>0 || e.lastUse()<System.currentTimeMillis()-600_000 ? touch(e) : e;
+    }
+
+    private Entry touch(Entry e) throws IOException {
+        if (closing) throw new IOException("Store closing");
+        if (e.trashedAt>0) {
+            if (!safeTrash() || !inTrash(e)) throw new IOException("Trash unavailable");
+            move(trash.resolve(e.name()),file(e));
+        }
+        return update(e,System.currentTimeMillis(),0);
+    }
+
+    private final Map<String,Long> reported=new HashMap<>();
+
+    void played(String hash) { played(hash,System.currentTimeMillis()); }
+
+    void played(String hash,long now) {
+        if (closing || !entries.containsKey(hash)) return;
+        submit(() -> {
+            var e=entries.get(hash);
+            if (e==null || closing || reported.containsKey(hash) && now-reported.get(hash)<600_000) return null;
+            reported.put(hash,now);
+            if (e.trashedAt>0) {
+                if (now>e.trashedAt) update(e,e.lastRequestedTime,now);
+            } else if (now>e.lastUse()) update(e,now,0);
+            return null;
+        });
+    }
+
+    private synchronized boolean leased(Entry e) { return leases.containsKey(e.name()); }
+
+    record Summary(int count,long bytes,List<String> titles,int purged,int failed) {}
+    private record Preview(long expires,long cutoff,List<Entry> items) {}
+    private final Map<Object,Preview> previews = new LinkedHashMap<>();
+
+    enum Action { PREVIEW, CONFIRM, RESTORE, STATUS, DAILY }
+
+    CompletableFuture<Summary> cleanup(Action action,Object owner,int days,int retention,String hash,Set<String> protectedHashes,long now) {
+        return submit(() -> {
+            ready.join();
+            try {
+                if (closing || !cleanupSafe || !safeTrash()) throw new IOException("Audio cleanup unavailable");
+                long clock = System.nanoTime();
+                previews.values().removeIf(p -> clock-p.expires>=0);
+                long cutoff = now-Math.max(1,days)*DAY;
+                List<Entry> items;
+                if (action==Action.CONFIRM) {
+                    var preview = previews.remove(owner);
+                    if (preview==null) return null;
+                    items = preview.items;
+                    cutoff = preview.cutoff;
+                } else items = new ArrayList<>(entries.values());
+                var selected = new ArrayList<Entry>();
+                long bytes=0;
+                int purged=0, failed=0;
+                for (Entry e : items) {
+                    if (closing) break;
+                    try {
+                        if (action==Action.STATUS) {
+                            if (e.trashedAt==0) continue;
+                        } else {
+                            var current=entries.get(e.hash);
+                            if (current==null || current.lastUse()!=e.lastUse() || current.trashedAt!=e.trashedAt
+                                    || !current.name().equals(e.name()) || leased(current)) continue;
+                            e=current;
+                            if (action==Action.RESTORE) {
+                                if (e.trashedAt==0 || !("all".equals(hash) || e.hash.equals(hash))) continue;
+                                touch(e);
+                            } else {
+                                if (protectedHashes.contains(e.hash) || e.lastUse()>now-DAY) continue;
+                                if (e.trashedAt>0) {
+                                    if (action==Action.DAILY && e.trashedAt<=now-retention*DAY
+                                            && Files.notExists(file(e),LinkOption.NOFOLLOW_LINKS)) {
+                                        // Retry the index half if interrupted after permanent deletion.
+                                        Path path=trash.resolve(e.name());
+                                        if (inTrash(e)) Files.delete(path);
+                                        else if (!Files.notExists(path,LinkOption.NOFOLLOW_LINKS)) throw new IOException("Trash unavailable");
+                                        entries.remove(e.hash);
+                                        dirty=true;
+                                        purged++;
+                                    }
+                                    continue;
+                                }
+                                if (e.lastUse()>cutoff || action==Action.DAILY && (days<=0 || epoch>cutoff)) continue;
+                                if (!safeFile(file(e)) || Files.size(file(e))!=e.size
+                                        || !Files.notExists(trash.resolve(e.name()),LinkOption.NOFOLLOW_LINKS)) throw new IOException("Audio unavailable or destination occupied");
+                                if (action!=Action.PREVIEW) {
+                                    move(file(e),trash.resolve(e.name()));
+                                    update(e,e.lastRequestedTime,now);
+                                }
+                            }
+                        }
+                        selected.add(e);
+                        bytes+=e.size;
+                    } catch (IOException | SecurityException ex) {
+                        failed++;
+                        LogUtils.getLogger().warn("Audio cleanup {} failed for {}",action,e.hash,ex);
+                    }
+                }
+                if (purged>0) AudioFiles.forceDirectory(trash);
+                if (action==Action.PREVIEW) {
+                    selected.sort(Comparator.comparingLong(Entry::lastUse));
+                    if (previews.size()>=16 && !previews.containsKey(owner)) previews.remove(previews.keySet().iterator().next());
+                    previews.put(owner,new Preview(System.nanoTime()+60_000_000_000L,cutoff,selected));
+                } else if (dirty && action!=Action.STATUS) save(entries);
+                if (action!=Action.STATUS)
+                    LogUtils.getLogger().info("Audio cleanup {}: {} {} tracks ({} bytes), purged {}, failed {}",action,
+                            action==Action.PREVIEW ? "selected" : action==Action.RESTORE ? "restored" : "moved",
+                            selected.size(),bytes,purged,failed);
+                return new Summary(selected.size(),bytes,selected.stream().limit(5).map(e->text(e.title,e.name(),64)).toList(),purged,failed);
+            } catch (IOException ex) { throw new CompletionException(ex); }
+        });
+    }
+
     AudioStore(Path dir) {
         this.dir = dir;
+        trash = dir.resolve("trash");
         index = dir.resolve("index.json");
         ready = submit(() -> {
             try {
@@ -262,6 +470,7 @@ final class AudioStore {
                 }
                 purgeQuarantine();
                 install(data);
+                recover(loaded.trusted);
                 return null;
             } catch (Exception ex) {
                 LogUtils.getLogger().error("Cannot load {}", index, ex);
@@ -289,6 +498,7 @@ final class AudioStore {
         Path temp = Files.createTempFile(dir, "index-", ".tmp");
         try {
             Files.writeString(temp, JSON.toJson(next.values()));
+            if (Files.size(temp)>MAX_INDEX_BYTES) throw new IOException("Audio index too large");
             AudioFiles.force(temp);
             AudioFiles.publish(temp, index);
             AudioFiles.forceDirectory(dir);
@@ -299,7 +509,7 @@ final class AudioStore {
     }
 
     long used(UUID player) throws IOException {
-        return snapshot().values().stream().filter(e -> player == null || player.equals(e.uploader))
+        return snapshot().values().stream().filter(e -> e.trashedAt==0).filter(e -> player == null || player.equals(e.uploader))
                 .mapToLong(Entry::size).sum();
     }
 
@@ -325,7 +535,7 @@ final class AudioStore {
         if (!aliases.containsKey(id) && aliases.size() >= MAX_ALIASES) return e;
         aliases.put(id, source);
         var updated = new Entry(e.hash, e.ext, e.size, e.originalName, e.title, e.artist,
-                e.addedTime, e.lastRequestedTime, e.uploader, Map.copyOf(aliases), e.durationMs);
+                e.addedTime, e.lastRequestedTime, e.uploader, Map.copyOf(aliases), e.durationMs, e.trashedAt);
         commit(updated);
         return updated;
     }
@@ -345,7 +555,10 @@ final class AudioStore {
                 synchronized (this) {
                     if (leases.containsKey(e.name())) { doomed.add(e.name()); return true; }
                 }
-                try { Files.deleteIfExists(file(e)); }
+                try {
+                    if (e.trashedAt>0 && !safeTrash()) throw new IOException("Unsafe trash");
+                    Files.deleteIfExists(e.trashedAt>0 ? trash.resolve(e.name()) : file(e));
+                }
                 catch (IOException ex) { save(previous); throw ex; }
                 return true;
             } catch (IOException ex) { throw new CompletionException(ex); }
@@ -392,12 +605,16 @@ final class AudioStore {
 
     CompletableFuture<Entry> request(String hash) { return request(hash, Long.MAX_VALUE); }
 
-    CompletableFuture<Entry> request(String hash, long capacity) { return request(hash, capacity, false); }
+    CompletableFuture<Entry> request(String hash, long capacity) { return request(hash, capacity, false, null); }
 
     /** Like request, but the caller must call release(entry) when it has finished reading the file. */
-    CompletableFuture<Entry> requestLeased(String hash, long capacity) { return request(hash, capacity, true); }
+    CompletableFuture<Entry> requestLeased(String hash, long capacity) { return request(hash, capacity, true, null); }
 
-    private CompletableFuture<Entry> request(String hash, long capacity, boolean lease) {
+    CompletableFuture<Entry> request(String hash,String ext) {
+        return request(hash,Long.MAX_VALUE,false,ext);
+    }
+
+    private CompletableFuture<Entry> request(String hash, long capacity, boolean lease,String ext) {
         if (capacity <= 0) return CompletableFuture.failedFuture(new IOException("Invalid capacity"));
         Entry known = entries.get(hash);
         if (known != null && known.size > capacity)
@@ -407,13 +624,12 @@ final class AudioStore {
             ready.join();
             try {
                 if (closing) throw new IOException("Store closing");
-                Entry e = entries.get(hash);
-                if (e == null || e.size > capacity || !safeFile(file(e))
-                        || Files.size(file(e)) != e.size) throw new IOException("Audio unavailable");
-                var updated = new Entry(hash, e.ext, e.size, e.originalName, e.title, e.artist,
-                        e.addedTime, System.currentTimeMillis(), e.uploader, e.sources, e.durationMs);
-                entries.put(hash,updated);
-                dirty = true;
+                Entry e = lookup(hash);
+                if (e==null || e.size>capacity || ext!=null && !ext.equals(e.ext))
+                    throw new IOException("Audio unavailable");
+                if (e.trashedAt>0) e=touch(e);
+                try (var ignored=openStream(e)) { /* verify readability and size on the same handle */ }
+                var updated=update(e,System.currentTimeMillis(),0);
                 if (lease) lease(updated.name());
                 return updated;
             } catch (IOException ex) { throw new CompletionException(ex); }
@@ -465,13 +681,18 @@ final class AudioStore {
         String name = input.getFileName().toString();
         long originalCapacity=capacity;
         long bytes=Files.size(input);
-        if (bytes<=0 || bytes>Math.min(capacity,AudioFiles.MAX)) throw new IOException("Invalid audio size");
+        if (bytes<=0 || bytes>AudioFiles.MAX) throw new IOException("Invalid audio size");
         if (ticket==null) {
             // Permit repairing/deduplicating an existing file even at full capacity.
-            if (bytes>capacity-used(null)) {
+            if (bytes>capacity-used(null)-reserved) {
                 String key=AudioFiles.copyAndHash(input,OutputStream.nullOutputStream(),bytes);
-                if (!entries.containsKey(key)) throw new IOException("World audio storage is full");
-                capacity+=bytes;
+                var known = lookup(key);
+                if (known==null) throw new IOException("World audio storage is full");
+                if (known.trashedAt>0) {
+                    var restored=touch(known);
+                    return source==null ? restored : attach(restored,source.sourceId,source);
+                }
+                capacity=used(null)+reserved+bytes;
             }
             reserve(bytes,capacity,false);
         }
@@ -488,15 +709,16 @@ final class AudioStore {
                 if (!result.supported()) throw new IOException(result.reason());
                 String ext = result.format().extension;
                 if (ticket!=null) ticket.remaining();
-                Entry existing = entries.get(hash);
+                Entry existing = lookup(hash);
                 if (existing != null) {
+                    existing = reuse(existing);
                     Path target = file(existing);
                     if (!safeFile(target) || Files.size(target) != existing.size)
                         AudioFiles.publish(temp, target); // repairs a missing or damaged file
                     if (source == null) return existing;
                     return attach(existing,source.sourceId,source);
                 }
-                if (entries.values().stream().mapToLong(Entry::size).sum() + size > originalCapacity)
+                if (used(null) + size > originalCapacity)
                     throw new IOException("World audio storage is full");
                 if (owner != null && used(owner) + size > ownerQuota)
                     throw new IOException("Upload quota exceeded");

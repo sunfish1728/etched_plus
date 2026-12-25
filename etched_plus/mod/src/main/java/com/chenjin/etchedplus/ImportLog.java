@@ -10,7 +10,7 @@ final class ImportLog {
     private final Deque<String> tail=new ArrayDeque<>();
     private boolean reported;
     volatile String exit="n/a";
-    volatile boolean extractor;
+    volatile boolean extractor, definitive;
 
     static String redact(String line) {
         if (line.indexOf('\t')>=0 && line.chars().filter(c->c=='\t').count()>=6) return "[redacted]";
@@ -23,6 +23,7 @@ final class ImportLog {
     synchronized void line(String line) {
         if (line.isBlank()) return;
         String s=line.toLowerCase(Locale.ROOT);
+        if (s.contains("error:")) definitive|=Fallbacks.definitive(s);
         if (s.contains("error: [youtube") || s.contains("sign in to confirm") || s.contains("requested format")
                 || s.contains("nsig") || s.contains("signature extraction") || s.contains("extractor error")
                 || s.contains("unable to extract") || s.contains("challenge solving")) extractor=true;

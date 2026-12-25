@@ -81,6 +81,65 @@ public final class EtchJobs extends SavedData {
         if (!quarantine.isEmpty()) tag.put("quarantine",quarantine.copy());
         return tag;
     }
+    // Waiting jobs are encoded as stage 2 refunds, including for 0.14.0.
+    // Only this live map can promote one to an animation.
+    private final Map<BlockPos,EtchSession> waiting=new HashMap<>();
+
+    boolean keep(ServerLevel level,BlockPos pos,ServerPlayer player,EtchSession session,ItemStack disc,ItemStack label) {
+        if (busy(pos) || jobs.size()>=MAX_JOBS) return false;
+        var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
+        if (chunk!=null && !chunk.getBlockState(pos).is(EtchedBlocks.ETCHING_TABLE.get())) return false;
+        var j=new JobData(pos.asLong(),player.getUUID(),player.getGameProfile().getName(),level.getGameTime(),
+                1,0,0,0,"",new CompoundTag(),disc.copyWithCount(1).serializeNBT(),label.copyWithCount(1).serializeNBT());
+        if (!OnlineSource.reserve(session.request)) return false;
+        if (!saveWaiting(pos,j,()->checkpoint(level))) {
+            session.release();
+            player.sendSystemMessage(Component.translatable("etched_plus.etch.save_failed"));
+            return false;
+        }
+        disc.shrink(1);
+        label.shrink(1);
+        waiting.put(pos,session);
+        index(pos);
+        nextScan=0;
+        return true;
+    }
+    boolean saveWaiting(BlockPos pos,JobData job,java.util.function.BooleanSupplier checkpoint) {
+        jobs.put(pos,job);
+        deliveries.put(pos,new Delivery(UUID.randomUUID(),2));
+        if (checkpoint.getAsBoolean()) return true;
+        jobs.remove(pos);
+        deliveries.remove(pos);
+        return false;
+    }
+    boolean promote(BlockPos pos,JobData started,java.util.function.BooleanSupplier checkpoint) {
+        var refund=jobs.put(pos,started);
+        deliveries.get(pos).stage=0;
+        if (checkpoint.getAsBoolean()) return true;
+        jobs.put(pos,refund);
+        deliveries.get(pos).stage=2;
+        return false;
+    }
+    private void cancel(BlockPos pos) {
+        var session=waiting.remove(pos);
+        if (session!=null) {
+            session.release();
+            due.remove(pos);
+            nextScan=0;
+        }
+    }
+    @SubscribeEvent public static void logout(PlayerEvent.PlayerLoggedOutEvent e) {
+        if (e.getEntity() instanceof ServerPlayer player) {
+            for (var level:player.server.getAllLevels()) {
+                var data=get(level);
+                for (var pos:List.copyOf(data.waiting.keySet()))
+                    if (player.getUUID().equals(data.jobs.get(pos).owner())) data.cancel(pos);
+            }
+        }
+    }
+    private boolean animating(BlockPos pos) {
+        return deliveries.get(pos).stage==0;
+    }
     boolean busy(BlockPos pos) { return jobs.containsKey(pos); }
     private void index(BlockPos pos) {
         byChunk.computeIfAbsent(ChunkPos.asLong(pos),k->new HashSet<>()).add(pos);
@@ -99,7 +158,7 @@ public final class EtchJobs extends SavedData {
     void start(ServerLevel level,BlockPos pos,ServerPlayer player,EtchingMenu menu,ItemStack result,String track) {
         if (busy(pos) || !level.getBlockState(pos).is(EtchedBlocks.ETCHING_TABLE.get())) return;
         if (jobs.size()>=MAX_JOBS) {
-            player.displayClientMessage(Component.literal("Too many pending etching jobs on this server."),true);
+            player.displayClientMessage(Component.translatable("etched_plus.command.jobs_full"),true);
             return;
         }
         var disc=menu.getSlot(0).getItem();
@@ -117,7 +176,7 @@ public final class EtchJobs extends SavedData {
             jobs.remove(pos);
             unindex(pos);
             deliveries.remove(pos);
-            player.displayClientMessage(Component.literal("Etched Plus could not save the job."),true);
+            player.displayClientMessage(Component.translatable("etched_plus.etch.save_failed"),true);
             return;
         }
         // No onTake or slotsChanged here. Closing returns any remaining input stacks.
@@ -135,7 +194,17 @@ public final class EtchJobs extends SavedData {
     @SubscribeEvent public static void use(PlayerInteractEvent.RightClickBlock e) {
         if (e.getLevel() instanceof ServerLevel level && level.getBlockState(e.getPos()).is(EtchedBlocks.ETCHING_TABLE.get())
                 && get(level).busy(e.getPos())) {
-            e.getEntity().displayClientMessage(Component.translatable("etched_plus.etch.busy"),true);
+            var data=get(level);
+            var pos=e.getPos();
+            var session=data.waiting.get(pos);
+            var player=e.getEntity();
+            if (session!=null && e.getHand()==net.minecraft.world.InteractionHand.MAIN_HAND
+                    && player.isShiftKeyDown() && player.getMainHandItem().isEmpty()
+                    && player.getUUID().equals(data.jobs.get(pos).owner())) {
+                data.cancel(pos);
+                player.displayClientMessage(Component.translatable("etched_plus.etch.cancelled"),true);
+            } else player.displayClientMessage(session==null ? Component.translatable("etched_plus.etch.busy")
+                    : session.status(),true);
             e.setCancellationResult(InteractionResult.CONSUME);
             e.setCanceled(true);
         }
@@ -159,14 +228,14 @@ public final class EtchJobs extends SavedData {
         if (here==null) return;
         for (var pos:here) {
             var j=data.jobs.get(pos);
-            if (j!=null) EtchNet.send(e.getPlayer(),packet(e.getLevel(),j));
+            if (j!=null && data.animating(pos)) EtchNet.send(e.getPlayer(),packet(e.getLevel(),j));
         }
     }
     @SubscribeEvent public static void login(PlayerEvent.PlayerLoggedInEvent e) {
         if (e.getEntity() instanceof ServerPlayer player) {
             var level=player.serverLevel();
             get(level).jobs.forEach((pos,j)->{
-                if (level.getChunkSource().chunkMap.getPlayers(new ChunkPos(pos),false).contains(player))
+                if (get(level).animating(pos) && level.getChunkSource().chunkMap.getPlayers(new ChunkPos(pos),false).contains(player))
                     EtchNet.send(player,packet(level,j));
             });
         }
@@ -183,8 +252,14 @@ public final class EtchJobs extends SavedData {
             if (!data.jobs.isEmpty()) for (var pos:e.getAffectedBlocks()) data.markBroken(pos);
         }
     }
+    @SubscribeEvent(priority=net.minecraftforge.eventbus.api.EventPriority.LOWEST)
+    public static void replaced(net.minecraftforge.event.level.BlockEvent.EntityPlaceEvent e) {
+        if (e.getLevel() instanceof ServerLevel level && e.getBlockSnapshot().getReplacedBlock().is(EtchedBlocks.ETCHING_TABLE.get()))
+            get(level).markBroken(e.getPos());
+    }
     private void markBroken(BlockPos pos) {
         if (jobs.containsKey(pos)) {
+            cancel(pos);
             broken.add(pos.immutable());
             due.remove(pos);
             nextScan=0;
@@ -240,6 +315,33 @@ public final class EtchJobs extends SavedData {
     // Returns the next tick this job needs attention, or -1 when it has been delivered and can be removed.
     private long step(ServerLevel level,BlockPos pos,JobData j,long now) {
         var chunk=level.getChunkSource().getChunkNow(pos.getX()>>4,pos.getZ()>>4);
+        var session=waiting.get(pos);
+        if (session!=null) {
+            var owner=level.getServer().getPlayerList().getPlayer(j.owner());
+            var stage=session.state();
+            var action=EtchRules.decide(chunk!=null,chunk==null || chunk.getBlockState(pos).is(EtchedBlocks.ETCHING_TABLE.get()),
+                    owner!=null && !owner.hasDisconnected() && session.request.current(),stage);
+            if (action==EtchRules.Wait.HOLD) {
+                if (chunk!=null && level.random.nextInt(6)==0)
+                    level.sendParticles(net.minecraft.core.particles.ParticleTypes.NOTE,pos.getX()+.5,pos.getY()+1.2,
+                            pos.getZ()+.5,2,.2,.1,.2,0);
+                return now+(chunk==null ? 20 : 5);
+            }
+            if (action==EtchRules.Wait.START) {
+                var result=session.output();
+                var started=new JobData(j.position(),j.owner(),j.name(),now,(int)Math.round(Config.SECONDS.get()*20),
+                        EtchedMusicDiscItem.getLabelPrimaryColor(result),EtchedMusicDiscItem.getLabelSecondaryColor(result),
+                        EtchedMusicDiscItem.getDiscColor(result),session.track(),result.serializeNBT(),j.disc(),j.label());
+                if (promote(pos,started,()->checkpoint(level))) {
+                    cancel(pos);
+                    EtchNet.tracking(level,pos,packet(level,started));
+                    return now+20;
+                }
+                if (owner!=null) owner.sendSystemMessage(Component.translatable("etched_plus.etch.save_failed"));
+            } else if (owner!=null && stage==EtchRules.Stage.FAILED)
+                owner.sendSystemMessage(session.error());
+            cancel(pos);
+        }
         if (chunk==null) return now+40;
         var delivery=deliveries.get(pos);
         if (delivery==null) {
@@ -268,12 +370,12 @@ public final class EtchJobs extends SavedData {
         boolean refund=delivery.stage>=2;
         if (refund) {
             if (delivery.stage==2) {
-                if (!pop(level,pos,ItemStack.of(j.disc()),null,delivery)) return now+20;
+                if (!pop(level,pos,ItemStack.of(j.disc()),j.owner(),delivery)) return now+20;
                 delivery.stage=3;
                 setDirty();
                 if (!checkpoint(level)) return now+20;
             }
-            if (!pop(level,pos,ItemStack.of(j.label()),null,delivery)) return now+20;
+            if (!pop(level,pos,ItemStack.of(j.label()),j.owner(),delivery)) return now+20;
         } else {
             var result=ItemStack.of(j.result());
             var player=level.getPlayerByUUID(j.owner());
@@ -309,7 +411,7 @@ public final class EtchJobs extends SavedData {
             AudioFiles.publish(temp,target);
             setDirty(false);
             return true;
-        } catch (java.io.IOException error) {
+        } catch (java.io.IOException | RuntimeException error) {
             com.mojang.logging.LogUtils.getLogger().error("Cannot checkpoint etching jobs",error);
             return false;
         }

@@ -31,7 +31,7 @@ record OnlineMedia(String id, String title, String artist, String format, String
         var v = o.get(key);
         return v == null || v.isJsonNull() ? "" : v.getAsString();
     }
-    private static String label(String s, String fallback) {
+    static String label(String s, String fallback) {
         s = s.replaceAll("\\p{Cc}", " ").strip();
         return s.isEmpty() ? fallback : s.substring(0,s.offsetByCodePoints(0,Math.min(128,s.codePointCount(0,s.length()))));
     }
@@ -39,11 +39,12 @@ record OnlineMedia(String id, String title, String artist, String format, String
         var o = JsonParser.parseString(json).getAsJsonObject();
         if ("true".equals(value(o,"is_live")) || Set.of("is_live","is_upcoming","post_live").contains(value(o,"live_status")))
             throw new Failure("live");
-        String id = value(o,"id");
-        if (id.isBlank() || !o.has("formats") || !o.get("formats").isJsonArray()) throw new Failure("format");
+        if (Set.of("private","subscriber_only","premium_only").contains(value(o,"availability"))) throw new Failure("denied");
         double seconds = o.has("duration") && !o.get("duration").isJsonNull() ? o.get("duration").getAsDouble() : 0;
         if (!(seconds > 0)) throw new Failure("format");
         if (seconds > 60L*minutes) throw new Failure("long");
+        String id = value(o,"id");
+        if (id.isBlank() || !o.has("formats") || !o.get("formats").isJsonArray()) throw new Failure("format");
         String best = "";
         int rank = 0;
         // yt-dlp lists formats worst to best. Compare codec names exactly (40.29 is HE-AAC).

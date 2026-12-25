@@ -1,6 +1,5 @@
 package com.chenjin.etchedplus.compat.cinematic;
 
-import com.chenjin.etchedplus.Config;
 import com.chenjin.etchedplus.EtchLayout;
 import com.chenjin.etchedplus.EtchNet;
 import com.chenjin.etchedplus.EtchRules.Stage;

@@ -21,6 +21,15 @@ public final class AudioFormatSniffer {
         public boolean supported() { return format != UNSUPPORTED && format != M4A_HE_AAC; }
     }
 
+    public interface Checkpoint { void check() throws IOException; }
+    public static long relaySeconds(Path path,int maxSeconds,Checkpoint checkpoint) throws IOException {
+        try (var input=new FileInputStream(path.toFile())) {
+            var decoder=Mp4.open(new Source(input));
+            if (!(decoder instanceof Mp4 mp4)) throw new IOException("Expected AAC-LC");
+            return mp4.scan(maxSeconds,checkpoint);
+        }
+    }
+
     public static Result sniff(Path path) {
         try (var input = new FileInputStream(path.toFile())) {
             return sniff(input);

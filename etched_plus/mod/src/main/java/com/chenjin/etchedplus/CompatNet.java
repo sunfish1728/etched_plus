@@ -24,7 +24,7 @@ public final class CompatNet {
 
     public static void connected(net.minecraft.network.Connection connection) {
         if (!channel.isRemotePresent(connection) && !EtchCompat.etchingSupported())
-            connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus requires a compatibility-aware server (0.10.1+)"));
+            connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.server","Etched Plus requires a compatibility-aware server (0.10.1+)"));
     }
 
     private CompatNet() {}
@@ -67,14 +67,14 @@ public final class CompatNet {
                 java.util.concurrent.CompletableFuture.delayedExecutor(20,java.util.concurrent.TimeUnit.SECONDS)
                         .execute(()->player.server.execute(()->{
                             if (waiting(player) && connection.isConnected())
-                                connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus negotiation timed out"));
+                                connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.timeout","Etched Plus negotiation timed out"));
                         }));
                 channel.send(PacketDistributor.PLAYER.with(() -> player), new Hello(EtchCompat.etchingSupported()));
             } else if (!EtchCompat.etchingSupported()) {
-                player.connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus requires client 0.10.1+ for fallback"));
+                player.connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.client","Etched Plus requires client 0.10.1+ for fallback"));
             }
         } catch (RuntimeException failure) {
-            player.connection.disconnect(net.minecraft.network.chat.Component.literal("Etched Plus negotiation failed"));
+            player.connection.disconnect(net.minecraft.network.chat.Component.translatableWithFallback("etched_plus.command.negotiation","Etched Plus negotiation failed"));
         }
     }
 

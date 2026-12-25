@@ -16,7 +16,11 @@ final class ImportQueue {
     final class Ticket implements AutoCloseable {
         final UUID owner;
         final long deadline;
+        volatile long attemptDeadline;
         volatile boolean cancelled;
+        SourceHealth.Plan plan;
+        volatile BooleanSupplier sourceValid=()->true;
+        CompletableFuture<Void> writer=CompletableFuture.completedFuture(null);
         private Future<?> binaryCheck;
 
         synchronized void cancel() {
@@ -40,11 +44,12 @@ final class ImportQueue {
             }
         }
 
-        Ticket(UUID owner, long deadline) { this.owner = owner; this.deadline = deadline; }
+        Ticket(UUID owner, long deadline) { this.owner = owner; this.deadline = attemptDeadline = deadline; }
 
         long remaining() throws Failure {
+            if (!sourceValid.getAsBoolean()) throw new Failure("disabled");
             if (cancelled) throw new Failure("cancelled");
-            long left = deadline - System.nanoTime();
+            long left = attemptDeadline - System.nanoTime();
             if (left <= 0) throw new Failure("timeout");
             return left;
         }

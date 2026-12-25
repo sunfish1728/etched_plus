@@ -27,6 +27,18 @@ public final class EtchRules {
         public boolean done() { return done; }
         public T data() { return data; }
     }
+    static boolean keep(Stage stage,long elapsed,boolean inputs) {
+        return inputs && switch (stage) {
+            case RESOLVING, QUEUED, DOWNLOADING, VERIFYING -> true;
+            case READY -> elapsed>=0 && elapsed<=2_000_000_000L;
+            default -> false;
+        };
+    }
+    enum Wait { HOLD, START, REFUND }
+    static Wait decide(boolean loaded,boolean intact,boolean connected,Stage stage) {
+        if (!connected || !intact || stage==Stage.FAILED) return Wait.REFUND;
+        return loaded && stage==Stage.READY ? Wait.START : Wait.HOLD;
+    }
     enum Outcome { RUNNING, FINISH, REFUND }
     static Outcome scan(boolean loaded,java.util.function.BooleanSupplier table,long now,JobData job) {
         return loaded ? outcome(table.getAsBoolean(),now,job.start(),job.ticks()) : Outcome.RUNNING;

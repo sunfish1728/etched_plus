@@ -260,6 +260,26 @@ final class Mp4 extends PcmDecoder {
         in.at(savedPos);
     }
 
+    // Walk the same packet boundaries as playback, without decoding or allocating sample arrays.
+    long scan(long maxSeconds,AudioFormatSniffer.Checkpoint checkpoint) throws IOException {
+        long samples=0;
+        while (true) {
+            if (samples%(1024L*1024)==0) {
+                checkpoint.check();
+                in.beginRead();
+            }
+            int n=sampleCount>0 ? classic() : fragmented();
+            if (n==0 && remaining==0) break;
+            check(n>0 && n<=8192 && offset>=0 && offset<=in.length-n,"Invalid AAC packet");
+            offset+=n;
+            remaining--;
+            samples+=1024;
+            if (samples>maxSeconds*rate) return maxSeconds+1;
+        }
+        check(samples>0,"Empty AAC");
+        return (samples+rate-1)/rate;
+    }
+
     int frame() throws IOException {
         int n=sampleCount>0 ? classic() : fragmented();
         if (n==0 && remaining==0) return 0;

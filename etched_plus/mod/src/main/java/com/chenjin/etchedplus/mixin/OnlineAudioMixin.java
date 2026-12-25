@@ -24,6 +24,8 @@ abstract class OnlineAudioMixin {
             Sound sound, InputStream raw, CallbackInfoReturnable<AudioStream> result) {
         if (!DecodedStream.claimPlayback(raw))
             throw new CompletionException(new IOException("Etched returned an already claimed audio stream"));
+        try { com.chenjin.etchedplus.client.ClientAudio.opened(online.getURL()); }
+        catch (RuntimeException | LinkageError ignored) { /* optional usage reporting */ }
     }
 
     // After progressStartLoading and BufferedInputStream construction, before any native probe.

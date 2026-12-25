@@ -34,6 +34,28 @@ public final class OnlineSource implements SoundDownloadSource {
     // Workers see only their own cancellation flag.
     private static final Map<UUID,Request> requests=new HashMap<>();
     private static final Map<UUID,Request> radios=new HashMap<>();
+    private static final Map<UUID,Request> background=new HashMap<>();
+
+    // Held only while downloading. The animation itself does not block further lookups.
+    private static boolean occupied(UUID owner) { return background.containsKey(owner); }
+
+    // Forge fires Close after removed. Keep the worker cancellable by the
+    // next lookup, so it cannot acquire a late ticket over a newer request.
+    static void storeOnly(Request r) {
+        synchronized (requests) {
+            r.detached=r.storeOnly=true;
+            if (r.lookupFinished) requests.remove(r.owner,r);
+        }
+    }
+    static boolean reserve(Request r) {
+        synchronized (requests) {
+            if (active==null || !r.current() || occupied(r.owner)) return false;
+            r.detached=true;
+            requests.remove(r.owner,r);
+            background.put(r.owner,r);
+            return true;
+        }
+    }
     static void stop() {
         GENERATION.incrementAndGet();
         RadioNet.stop();
@@ -41,6 +63,8 @@ public final class OnlineSource implements SoundDownloadSource {
         synchronized (requests) {
             cancelled = new ArrayList<>(requests.values());
             cancelled.addAll(radios.values());
+            cancelled.addAll(background.values());
+            background.clear();
             radios.clear();
             requests.clear();
         }
@@ -49,6 +73,7 @@ public final class OnlineSource implements SoundDownloadSource {
         active = null;
         if (s!=null) { s.slots.stop(); s.downloader.close(); }
     }
+    static SourceHealth sources() { var s=active; return s==null?null:s.downloader.sources; }
     static YtBinary binary() { var s = active; return s == null ? null : s.binary; }
     public boolean isValidUrl(String url) { return OnlineLink.parse(url)!=null; }
     public boolean isTemporary(String url) { return false; }
@@ -97,6 +122,8 @@ public final class OnlineSource implements SoundDownloadSource {
 
         private final Boolean radioPermission;
         private boolean busy;
+        private boolean detached,storeOnly,lookupFinished;
+        boolean timedOut() { return System.nanoTime()-deadline>=0; }
 
         private Request(ServerPlayer player,Progress request,Boolean radioPermission) {
             this.radioPermission=radioPermission;
@@ -108,13 +135,12 @@ public final class OnlineSource implements SoundDownloadSource {
         public boolean current() { return flag.current(); }
         private void authorize(int level) throws Failure {
             if (!current()) throw new Failure("cancelled");
-            if (busy) throw new Failure("busy");
             if (radioPermission!=null) {
                 if (!radioPermission) throw new Failure("denied");
                 return;
             }
             int access=CompletableFuture.supplyAsync(()->{
-                if (!current() || player.hasDisconnected() || server!=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer())
+                if (!current() || (!detached && player.hasDisconnected()) || server!=net.minecraftforge.server.ServerLifecycleHooks.getCurrentServer())
                     return -1;
                 return level==0 || player.hasPermissions(level) ? 1 : 0;
             },server).orTimeout(Math.max(0,Math.min(deadline-System.nanoTime(),TimeUnit.SECONDS.toNanos(10))),TimeUnit.NANOSECONDS).join();
@@ -123,7 +149,7 @@ public final class OnlineSource implements SoundDownloadSource {
         }
         private void stage(EtchRules.Stage stage,int n,Component message) {
             if (expired && stage!=EtchRules.Stage.FAILED) return;
-            if (stage==EtchRules.Stage.FAILED) server.execute(()->{ if (current() && !player.hasDisconnected()) ToolNet.hint(player,true); });
+            if (stage==EtchRules.Stage.FAILED) server.execute(()->{ if (current() && !detached && !player.hasDisconnected()) ToolNet.hint(player,true); });
             if (request!=null) server.execute(()->{ if (current()) request.progress(stage,n,message); });
             else if (stage==EtchRules.Stage.FAILED) send(manualHint(message),false);
             else if (stage!=EtchRules.Stage.QUEUED) send(message,true);
@@ -144,13 +170,14 @@ public final class OnlineSource implements SoundDownloadSource {
         if (!(player instanceof ServerPlayer)) return;
         synchronized (requests) {
             var request=requests.get(player.getUUID());
-            if (request!=null) cancelRequest(request);
+            if (request!=null && (!request.storeOnly || request.player.hasDisconnected())) cancelRequest(request);
         }
     }
     static void cancelRequest(Request request) {
         synchronized (requests) {
             request.flag.cancel();
-            boolean removed=requests.remove(request.owner,request) || radios.remove(request.owner,request);
+            boolean removed=requests.remove(request.owner,request) || radios.remove(request.owner,request)
+                    || background.remove(request.owner,request);
             var session=active;
             if (removed && !request.busy && session!=null) session.slots.cancel(request.owner);
         }
@@ -167,6 +194,12 @@ public final class OnlineSource implements SoundDownloadSource {
     public static <T> CompletableFuture<T> lookup(UUID owner,String input,Request request,java.util.function.Supplier<T> task) {
         var link=OnlineLink.parse(input);
         var future=lookup(owner,task);
+        if (request!=null) future.whenComplete((v,e)->{
+            synchronized (requests) {
+                request.lookupFinished=true;
+                if (request.storeOnly) requests.remove(owner,request);
+            }
+        });
         if (link==null || request==null) return future;
         return future.orTimeout(Math.max(0,request.deadline-System.nanoTime()),TimeUnit.NANOSECONDS)
                 .whenComplete((value,error)->{
@@ -293,10 +326,12 @@ public final class OnlineSource implements SoundDownloadSource {
     }
 
     public static Request begin(ServerPlayer player,EtchSession session) {
-        return beginProgress(player,session==null ? null : new Progress() {
+        var r=beginProgress(player,session==null ? null : new Progress() {
             public void progress(EtchRules.Stage stage,int n,Component reason) { session.progress(stage,n,reason); }
             public void retry(Component reason) { session.retry(reason); }
         });
+        if (session!=null) session.request=r;
+        return r;
     }
     static Request beginProgress(ServerPlayer player,Progress session) {
         return beginProgress(player,session,null);
@@ -310,8 +345,8 @@ public final class OnlineSource implements SoundDownloadSource {
         request.server.execute(()->{ if (request.current()) ToolNet.hint(player,false); });
         synchronized (requests) {
             // Foreground lookups retain their own cancellation even when the
-            // player's online slot is reserved by a background radio.
-            request.busy=radios.containsKey(request.owner);
+            // player's online slot is reserved by a background radio or etch.
+            request.busy=radios.containsKey(request.owner) || occupied(request.owner);
             if (permission==null || !request.busy) {
                 var previous=requests.get(request.owner);
                 if (previous!=null) cancelRequest(previous);
@@ -358,9 +393,17 @@ public final class OnlineSource implements SoundDownloadSource {
             int timeout = Config.TIMEOUT.get();
             long deadline = request==null ? log.start+TimeUnit.SECONDS.toNanos(timeout) : request.deadline;
             UUID owner = request==null ? UUID.randomUUID() : request.owner;
+            // Never acquire (or cancel) another ticket for the background owner.
+            if (request!=null && request.busy) {
+                var cached=s.store.online(link.id());
+                if (cached!=null && System.nanoTime()<deadline) return track(cached,link.id(),listener);
+                throw new Failure("background");
+            }
+            var plan=s.downloader.sources.plan(link);
             try (var ticket = s.slots.acquire(owner,deadline,() -> current(listener), n -> {
                 if (listener instanceof Request f) f.stage(EtchRules.Stage.QUEUED,n,Component.empty());
             })) {
+                s.downloader.sources.bind(ticket,plan);
                 authorize(s,link,request);
                 if (!current(listener)) throw new Failure("cancelled");
                 var cached = s.store.online(link.id());

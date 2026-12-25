@@ -83,6 +83,8 @@ public final class EtchedPlus {
             Network.register();
             CompatNet.register();
             ToolNet.register();
+            SourceNet.register();
+            UsageNet.register();
             RadioNet.register();
             // Load every mixin target now and log one line for anything that did not apply.
             EtchCompat.report();

@@ -223,9 +223,14 @@ public final class ClientAudio {
         return value.startsWith("http://") || value.startsWith("https://");
     }
 
-    private static LocalUrl.Handle openUrl(Path file) throws IOException {
+    private LocalUrl.Handle openUrl(Path file) throws IOException {
         return LocalUrl.of(file, () -> CACHE.acquire(file), () -> CACHE.release(file),
                 IO, LEASE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+    }
+
+    public static void opened(String url) {
+        var session=current;
+        if (session!=null) com.chenjin.etchedplus.UsageNet.play(session.connection,url);
     }
 
     private void accept(Object packet) {

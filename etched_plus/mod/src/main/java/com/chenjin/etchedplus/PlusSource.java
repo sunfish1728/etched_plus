@@ -9,6 +9,8 @@ import java.io.IOException;
 import java.net.*;
 import java.util.*;
 import java.util.function.Predicate;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.regex.*;
 
 public final class PlusSource implements SoundDownloadSource {
@@ -106,12 +108,21 @@ public final class PlusSource implements SoundDownloadSource {
         return m;
     }
 
+    static CompletableFuture<AudioStore.Entry> verify(String url) {
+        AudioStore store=EtchedPlus.store;
+        Matcher m=URL_PATTERN.matcher(url.toLowerCase(Locale.ROOT));
+        if (store==null || !m.matches()) return CompletableFuture.failedFuture(new IOException(Network.UNAVAILABLE));
+        return store.request(m.group(1),m.group(2)).thenApply(e->{
+            if (store!=EtchedPlus.store)
+                throw new CompletionException(new IOException(Network.UNAVAILABLE));
+            return e;
+        });
+    }
+
+    // Etching calls this synchronous Etched API on OnlineSource.LOOKUPS.
     public List<TrackData> resolveTracks(String url, DownloadProgressListener listener, Proxy proxy) throws IOException {
-        Matcher m = parse(url);
-        AudioStore store = EtchedPlus.store;
-        var e = store == null ? null : store.snapshot().get(m.group(1));
-        if (e == null || !e.ext().equals(m.group(2))) throw new IOException(Network.UNAVAILABLE);
-        return List.of(e.track());
+        try { return List.of(verify(url).join().track()); }
+        catch (CompletionException ex) { throw new IOException(Network.UNAVAILABLE,ex); }
     }
 
     public List<URL> resolveUrl(String url, DownloadProgressListener listener, Proxy proxy) throws IOException {

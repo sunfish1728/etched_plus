@@ -11,17 +11,18 @@ import java.util.List;
 
 public final class Config {
     public static final ForgeConfigSpec SERVER, CLIENT;
-    public static final ForgeConfigSpec.IntValue STORAGE, CHUNK, RATE, CACHE, BUFFER_MS;
+    public static final ForgeConfigSpec.IntValue STORAGE, UNUSED, TRASH, CHUNK, RATE, CACHE, BUFFER_MS;
     public static final long MB = 1024L * 1024;
 
     static final ForgeConfigSpec.BooleanValue ENABLED;
-    public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES, CINEMATIC;
+    public static final ForgeConfigSpec.BooleanValue TOASTS, DYNAMIC_LIGHTS, FANCY_PARTICLES;
     static final ForgeConfigSpec.IntValue MAX_FILE, LEVEL, QUOTA, COOLDOWN, CONCURRENT;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> FORMATS;
 
     static final ForgeConfigSpec.BooleanValue ONLINE;
     static final ForgeConfigSpec.BooleanValue YOUTUBE;
-    static final ForgeConfigSpec.BooleanValue BILI;
+    static final ForgeConfigSpec.BooleanValue BILI, DIRECT, RELAY, AUTO_LIST;
+    static final ForgeConfigSpec.ConfigValue<List<? extends String>> INSTANCES;
     static final ForgeConfigSpec.IntValue ONLINE_LEVEL;
     static final ForgeConfigSpec.IntValue MINUTES;
     static final ForgeConfigSpec.IntValue TIMEOUT;
@@ -32,6 +33,7 @@ public final class Config {
     static final ForgeConfigSpec.ConfigValue<String> COOKIES;
     static final ForgeConfigSpec.ConfigValue<List<? extends String>> EXTRA;
     public enum Eject { POP, INVENTORY }
+    public static final ForgeConfigSpec.BooleanValue CONTINUE;
     public static final ForgeConfigSpec.BooleanValue ETCH, PREVIEW, PARTICLES;
     public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME, RECORD_VOLUME;
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
@@ -54,12 +56,17 @@ public final class Config {
         CONCURRENT = b.defineInRange("maxConcurrentUploads", 4, 1, 32);
         b.pop().push("storage");
         STORAGE = b.comment("World audio capacity in MiB.").defineInRange("maxTotalSizeMB", 4096, 1, 16777216);
-        b.comment("Days since last request before removal. Zero keeps files forever (reserved).")
+        TRASH = b.comment("Days to keep recoverable audio in trash before permanent removal.").defineInRange("trashDays", 30, 1, 3650);
+        UNUSED = b.comment("Move audio to trash after this many days since addition or last request/cache playback, whichever is later. Zero disables automatic moves.")
                 .defineInRange("deleteUnusedAfterDays", 0, 0, 36500);
         b.pop().push("online");
         ONLINE = b.comment("Enable online imports.").define("enabled", true);
         YOUTUBE = b.comment("Allow YouTube links.").define("allowYoutube", true);
         BILI = b.comment("Allow Bilibili links.").define("allowBilibili", true);
+        DIRECT = b.define("bilibiliDirect",true);
+        RELAY = b.comment("Send YouTube video IDs to third-party Invidious instances.").define("youtubeRelay",false);
+        INSTANCES = b.defineListAllowEmpty("relayInstances",List.<String>of(),String.class::isInstance);
+        AUTO_LIST = b.define("relayAutoList",true);
         ONLINE_LEVEL = b.comment("Minimum operator level for online imports.").defineInRange("permissionLevel", 0, 0, 4);
         MINUTES = b.comment("Maximum track length in minutes.").defineInRange("maxDurationMinutes", 20, 1, 1440);
         JS = b.comment("auto (also blank), none, or trusted absolute executable path (deno, node, bun, qjs).").define("jsRuntime","auto");
@@ -79,6 +86,7 @@ public final class Config {
         RATE = b.comment("Combined KiB/s per player. Zero is unlimited.").defineInRange("maxKBpsPerPlayer", 2048, 0, 1048576);
         b.pop();
         b.push("etching");
+        CONTINUE = b.define("continueAfterClose",true);
         ETCH = b.define("enabled",true);
         SECONDS = b.defineInRange("durationSeconds",20.0,3.0,60.0);
         EJECT = b.defineEnum("ejectMode",Eject.POP);
@@ -109,16 +117,15 @@ public final class Config {
         b.push("compat");
         DYNAMIC_LIGHTS = b.define("dynamicLights",true);
         FANCY_PARTICLES = b.define("fancyParticles",true);
-        CINEMATIC = b.comment("Cinematic Interactions scenes for the etching table and album jukebox (support is currently disabled in this version; no effect).").define("cinematicInteractions",true);
         b.pop();
         b.push("audio");
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
         CLIENT = b.build();
 
-        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, AUTO, AUTO_JS, ETCH, PRESS_ENABLED);
+        SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, DIRECT, RELAY, AUTO_LIST, AUTO, AUTO_JS, ETCH, CONTINUE, PRESS_ENABLED);
         COMMON_BOOLS = List.of(DISC_SMELTING);
-        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, CINEMATIC);
+        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES);
     }
 
     public static boolean bool(ForgeConfigSpec.BooleanValue value) {

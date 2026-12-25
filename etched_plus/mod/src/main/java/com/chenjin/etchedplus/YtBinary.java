@@ -216,6 +216,12 @@ final class YtBinary implements AutoCloseable {
         },0,1,TimeUnit.MINUTES);
     }
     void update(Runnable done) { schedule(Action.CHECK_UPDATE,done); }
+    net.minecraft.network.chat.Component statusMessage() {
+        Executable current=executable;
+        return DiscCommands.message("tool",String.valueOf(current==null ? bin : current.file),tag,
+                checked==0 ? "-" : Instant.ofEpochMilli(checked).toString(),error,processError);
+    }
+
     String status() {
         Executable current = executable;
         return "path="+(current == null ? bin : current.file)+" version="+tag+" checked="+

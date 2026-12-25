@@ -27,6 +27,28 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
     @Unique private static final String READY="/^lambda\\$setupResultSlot\\$\\d+$/ desc=/^\\(ILnet\\/minecraft\\/world\\/item\\/ItemStack;\\)V$/";
     @Unique private static final String LOADER="/^lambda\\$setupResultSlot\\$\\d+$/ desc=/^\\(\\)Ljava\\/util\\/concurrent\\/CompletableFuture;$/";
 
+    // The original supplier captured live stacks. They may have changed or been
+    // returned by clearContainer before its server-side replay.
+    @ModifyVariable(method=PRODUCE,at=@At("HEAD"),argsOnly=true,ordinal=0)
+    private ItemStack etchedPlus$disc(ItemStack stack) {
+        return etchedPlus$active==null ? stack : etchedPlus$active.input(0,stack);
+    }
+    @ModifyVariable(method=PRODUCE,at=@At("HEAD"),argsOnly=true,ordinal=1)
+    private ItemStack etchedPlus$label(ItemStack stack) {
+        return etchedPlus$active==null ? stack : etchedPlus$active.input(1,stack);
+    }
+    @Inject(method="m_6877_",at=@At("HEAD"))
+    private void etchedPlus$removed(Player who,CallbackInfo ci) {
+        if (etchedPlus$active!=null && who==player && EtchCompat.etching(player))
+            access.execute((level,pos)->{
+                if (level instanceof ServerLevel server) etchedPlus$active.close(server,pos,url);
+            });
+    }
+    @Inject(method=READY,at=@At("HEAD"),cancellable=true)
+    private void etchedPlus$closed(int id,ItemStack result,CallbackInfo ci) {
+        if (etchedPlus$active!=null && etchedPlus$active.closed()) ci.cancel();
+    }
+
     @Inject(method=PRODUCE,at=@At("RETURN"))
     private void etchedPlus$vinyl(ItemStack disc,ItemStack label,net.minecraft.world.level.Level level,
                                   CallbackInfoReturnable<ItemStack> result) {
@@ -88,6 +110,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
         var previous=etchedPlus$active;
         etchedPlus$active=session;
         if (previous!=null && previous.lookup.done()) {
+            session.inherit(previous);
             var tracks=previous.lookup.data();
             session.lookup.finish(tracks);
             return CompletableFuture.completedFuture(tracks).thenApply(data->
@@ -112,7 +135,15 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
                 return (TrackData[])null;
             } catch (IOException | ExecutionException ex) { throw new CompletionException(ex); }
         }).handleAsync((tracks,error)->{
-            if (!request.current() || p.hasDisconnected() || p.containerMenu!=this || !input.equals(url))
+            if (session.waiting()) {
+                if (error!=null) session.failure(error);
+                else try {
+                    etchedPlus$produce(task,input,session,tracks,null,source);
+                    session.backgroundResult();
+                } catch (RuntimeException ex) { session.failure(ex); }
+                throw new CancellationException(); // never enter Etched's result consumer
+            }
+            if (session.closed() || !request.current() || p.hasDisconnected() || p.containerMenu!=this || !input.equals(url))
                 throw new CancellationException();
             if (error==null) {
                 session.lookup.finish(tracks);
@@ -125,6 +156,7 @@ abstract class EtchingMenuMixin extends AbstractContainerMenu implements EtchSes
                     throw new CancellationException(); // discard only the stale supplier
                 }
             }
+            if (error!=null && PlusSource.matches(input)) session.failure(error);
             if (error!=null && !session.matches(input)) {
                 session.failure(error);
                 throw new CompletionException(error);

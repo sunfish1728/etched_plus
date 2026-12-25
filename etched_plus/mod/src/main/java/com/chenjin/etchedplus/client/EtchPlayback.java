@@ -3,7 +3,6 @@ package com.chenjin.etchedplus.client;
 import com.chenjin.etchedplus.*;
 import gg.moonflower.etched.api.sound.OnlineRecordSoundInstance;
 import gg.moonflower.etched.api.sound.source.AudioSource.AudioFileType;
-import gg.moonflower.etched.api.util.DownloadProgressListener;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.resources.sounds.*;
 import net.minecraft.core.BlockPos;

@@ -53,11 +53,14 @@ final class Uploads {
         int dot = name.lastIndexOf('.');
         check(dot > 0 && p.formats.contains(name.substring(dot+1).toLowerCase(Locale.ROOT)),
                 "File extension not allowed");
-        var found = store.snapshot().get(hash);
+        store.snapshot(); // fail closed while the index is unavailable
+        var found = store.lookup(hash);
         if (found != null) {
-            check(found.size() == size && Files.isRegularFile(store.file(found), LinkOption.NOFOLLOW_LINKS)
-                    && Files.size(store.file(found)) == size, "Stored size mismatch or audio missing");
+            check(found.size()==size, "Stored size mismatch or audio missing");
             check(p.formats.contains(found.ext()), "Stored format not allowed");
+            found = store.reuse(found);
+            check(Files.isRegularFile(store.file(found), LinkOption.NOFOLLOW_LINKS)
+                    && Files.size(store.file(found)) == size, "Stored size mismatch or audio missing");
         }
         return found;
     }

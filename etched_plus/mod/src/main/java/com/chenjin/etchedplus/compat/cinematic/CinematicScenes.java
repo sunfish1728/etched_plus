@@ -7,7 +7,7 @@ import java.util.List;
 import static com.chenjin.etchedplus.compat.cinematic.StationIds.*;
 
 // Client only (Dist.CLIENT setup), after CinematicStations.register() ran in common setup,
-// and only when the client config [compat] cinematicInteractions is true.
+// StationIds.ENABLED currently disables registration.
 public final class CinematicScenes {
     private CinematicScenes() {}
 

@@ -23,7 +23,7 @@ public abstract class RadioMenuMixin implements RadioNet.Target {
                 if (level.getBlockEntity(pos) instanceof RadioBlockEntity radio) etchedPlus$target=radio;
             });
             urlConsumer=url->{
-                if (RadioNet.allowWrite(player,(RadioMenu)(Object)this,etchedPlus$target)) consumer.accept(url);
+                RadioNet.writeUrl(player,(RadioMenu)(Object)this,etchedPlus$target,url,consumer);
             };
         }
     }

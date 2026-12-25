@@ -63,6 +63,72 @@ public final class EtchSession {
     private final String url;
     private final ItemStack disc,label;
     private final int pattern;
+    OnlineSource.Request request;
+    private long readyAt;
+    private int progress;
+    private Component reason;
+    private boolean closed,waiting;
+    private ItemStack heldDisc,heldLabel;
+
+    public void inherit(EtchSession previous) { request=previous.request; }
+    public boolean waiting() { return waiting; }
+    public boolean closed() { return closed; }
+    public ItemStack input(int index,ItemStack original) {
+        return waiting ? (index==0 ? heldDisc : heldLabel) : original;
+    }
+    public void close(net.minecraft.server.level.ServerLevel level,net.minecraft.core.BlockPos pos,String input) {
+        if (closed || request==null || !current() || !url.equals(input)) return;
+        closed=true;
+        if (player.hasDisconnected() || player.isSpectator() || !player.server.isRunning()
+                || !Config.bool(Config.CONTINUE)) return;
+        var d=item(0);
+        var l=item(1);
+        boolean inputs=!d.isEmpty() && !l.isEmpty();
+        if (!EtchRules.keep(stage,System.nanoTime()-readyAt,inputs)) {
+            if (!inputs) OnlineSource.storeOnly(request);
+            return;
+        }
+        if (stage==Stage.READY && (!matches(input) || !ItemStack.matches(item(2),produced))) return;
+        heldDisc=d.copyWithCount(1);
+        heldLabel=l.copyWithCount(1);
+        if (!EtchJobs.get(level).keep(level,pos.immutable(),player,this,d,l)) return;
+        waiting=true;
+        player.sendSystemMessage(Component.translatable("etched_plus.etch.continue"));
+        if (stage!=Stage.READY && lookup.done()) {
+            try { backgroundResult(); }
+            catch (RuntimeException ex) { failure(ex); }
+        }
+    }
+    public void backgroundResult() {
+        if (!waiting || state()==Stage.FAILED) return;
+        var data=selected(produced);
+        if (data==null || !validate(data) || ItemStack.matches(heldDisc,produced)) failed();
+        else stage=Stage.READY;
+    }
+    Stage state() {
+        if (stage!=Stage.FAILED && stage!=Stage.READY && request.timedOut())
+            send(Stage.FAILED,0,Component.translatable("etched_plus.etch.timeout"),null);
+        return stage;
+    }
+    Component status() {
+        var text=Component.translatable("etched_plus.etch."+stage.name().toLowerCase(java.util.Locale.ROOT),progress);
+        if (stage!=Stage.DOWNLOADING) text.append(" "+switch(stage) {
+            case READY -> 100;
+            case QUEUED -> 0;
+            default -> progress;
+        }+"%");
+        return text;
+    }
+    Component error() {
+        return OnlineLink.parse(url)==null ? reason : OnlineSource.manualHint(reason);
+    }
+    void release() {
+        waiting=false;
+        OnlineSource.cancelRequest(request);
+    }
+    ItemStack output() { return produced; }
+    String track() { return track; }
+
     private Stage stage = Stage.IDLE;
     public final Lookup<TrackData[]> lookup;
     private ItemStack produced = ItemStack.EMPTY;
@@ -94,7 +160,7 @@ public final class EtchSession {
 
     private ItemStack item(int i) { return menu.getSlot(i).getItem(); }
     public boolean current() {
-        return player.containerMenu==menu && (Object)menu instanceof Access access && access.etchedPlus$session()==this;
+        return !closed && EtchCompat.supported("EtchingMenuMixin") && player.containerMenu==menu && (Object)menu instanceof Access access && access.etchedPlus$session()==this;
     }
     public boolean matches(String input) {
         return url.equals(input==null ? "" : input) && pattern==menu.getLabelIndex()
@@ -108,8 +174,16 @@ public final class EtchSession {
         if (stage!=Stage.FAILED) send(Stage.FAILED,0,Component.translatable("etched_plus.etch.invalid"),null);
     }
     private void send(Stage next,int value,Component reason,TrackData data) {
+        if (waiting) {
+            stage=next;
+            progress=value;
+            this.reason=reason;
+            return;
+        }
         if (!current()) return;
+        if (next==Stage.READY && stage!=Stage.READY) readyAt=System.nanoTime();
         stage=next;
+        progress=value;
         var link=OnlineLink.parse(url);
         var source=link!=null ? (link.youtube()?Source.YOUTUBE:Source.BILIBILI)
                 : url.startsWith(PlusSource.PREFIX)?Source.UPLOAD:Source.ETCHED_NATIVE;
@@ -137,7 +211,7 @@ public final class EtchSession {
     public void failure(Throwable cause) {
         while (cause instanceof java.util.concurrent.CompletionException && cause.getCause()!=null)
             cause=cause.getCause();
-        String reason=cause instanceof java.net.UnknownHostException?"host":
+        String reason=PlusSource.matches(url)?"retry":cause instanceof java.net.UnknownHostException?"host":
                 cause instanceof java.net.SocketTimeoutException?"timeout":"invalid";
         if (stage!=Stage.FAILED) send(Stage.FAILED,0,Component.translatable("etched_plus.etch."+reason),null);
     }
@@ -145,10 +219,13 @@ public final class EtchSession {
         if (!current() || !matches(input) || !ItemStack.matches(produced,result)) return;
         var data=selected(result);
         if (data==null || data.url().isBlank() || !ItemStack.matches(item(2),produced)) { failed(); return; }
+        if (!validate(data)) { failed(); return; }
+        send(Stage.READY,100,Component.empty(),data);
+    }
+    private boolean validate(TrackData data) {
         track=TrackData.isLocalSound(url) ? new net.minecraft.resources.ResourceLocation(url).toString()
                 : resolvedTrack==null ? url : resolvedTrack;
-        if (!track.equals(data.url()) || track.length()>32767) { failed(); return; }
-        send(Stage.READY,100,Component.empty(),data);
+        return !track.isBlank() && track.equals(data.url()) && track.length()<=32767;
     }
     public void submit(ServerPlayer sender,long id,String input,net.minecraft.core.BlockPos pos) {
         if (sender!=player || !current() || !EtchCompat.etching(sender) || sender.isSpectator()

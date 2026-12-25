@@ -82,6 +82,7 @@ public final class UploadNetwork {
             if (peer != null) peer.update(player, policy);
         }
         var store = EtchedPlus.store;
+        if (store!=null) Cleanup.tick(server,store);
         try { AudioStore.IO.execute(() -> {
             if (store!=null) store.flush(System.nanoTime(),false);
             for (var s : sessions.expire(now())) {

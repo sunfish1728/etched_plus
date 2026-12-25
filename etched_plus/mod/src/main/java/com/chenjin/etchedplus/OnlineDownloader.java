@@ -6,6 +6,7 @@ import com.mojang.logging.LogUtils;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
 import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -68,6 +69,10 @@ class OnlineDownloader implements AutoCloseable {
     private boolean closed;
 
     OnlineDownloader(YtBinary binary, Path tmp, AudioStore store) {
+        this(binary,tmp,store,new SafeHttp());
+    }
+    OnlineDownloader(YtBinary binary,Path tmp,AudioStore store,SafeHttp http) {
+        sources=new SourceHealth(this,new Fallbacks(http));
         this.binary = binary; this.tmp = tmp.toAbsolutePath(); this.store = store;
     }
 
@@ -141,24 +146,9 @@ class OnlineDownloader implements AutoCloseable {
         catch (IOException full) { throw new Failure("full"); }
         CompletableFuture<AudioStore.Entry> submitted=null;
         try {
-            progress.stage("binary");
-            binary.require(ticket,progress::binary);
             Files.createDirectories(tmp);
-            for (String client:link.youtube()?CLIENTS:List.of("")) {
-                ticket.remaining();
-                log.extractor=false;
-                try {
-                    submitted=attempt(link,opt,progress,ticket,log,limit,client);
-                    var result=await(submitted,ticket);
-                    if (link.youtube()) LogUtils.getLogger().info("YouTube import succeeded player_client={}",
-                            client.isEmpty()?"default":client);
-                    return result;
-                } catch (Failure failure) {
-                    if (!log.extractor || !link.youtube() || client.equals(CLIENTS.get(CLIENTS.size()-1))
-                            || !Set.of("failed","login","format").contains(failure.key)) throw failure;
-                }
-            }
-            throw new Failure("failed");
+            submitted=attempt(link,opt,progress,ticket,log,limit);
+            return await(submitted,ticket);
         } catch (ExecutionException ex) {
             if (ex.getCause() instanceof IOException io && io.getMessage()!=null
                     && (io.getMessage().contains("quota") || io.getMessage().contains("storage is full")))
@@ -166,7 +156,7 @@ class OnlineDownloader implements AutoCloseable {
             if (ex.getCause() instanceof Failure failure) throw failure;
             throw ex;
         } finally {
-            if (submitted==null) store.release(limit);
+            if (submitted==null) ticket.writer=ticket.writer.whenComplete((v,error)->store.release(limit));
             else submitted.whenComplete((entry,error)->store.release(limit));
         }
     }
@@ -204,29 +194,59 @@ class OnlineDownloader implements AutoCloseable {
         return args;
     }
 
+    final SourceHealth sources;
+
+    OnlineMedia primary(OnlineLink link,Options opt,Progress progress,ImportQueue.Ticket ticket,
+                        ImportLog log,long limit,String prefix) throws Exception {
+        progress.stage("binary");
+        binary.require(ticket,progress::binary);
+        for (String client:link.youtube()?CLIENTS:List.of("")) {
+            log.extractor=false;
+            try {
+                return extract(link,opt,progress,ticket,log,limit,prefix,client);
+            } catch (Failure failure) {
+                if (log.definitive || !log.extractor || !link.youtube() || !Fallbacks.retry(failure.key)
+                        || client.equals(CLIENTS.get(CLIENTS.size()-1))) throw failure;
+                if (prefix!=null) {
+                    await(ticket.writer,ticket);
+                    cleanup(prefix);
+                }
+            }
+        }
+        throw new Failure("failed");
+    }
+
+    OnlineMedia extract(OnlineLink link,Options opt,Progress progress,ImportQueue.Ticket ticket,
+                                ImportLog log,long limit,String prefix,String client) throws Exception {
+        progress.stage(client.isEmpty()?"info":"retry");
+        OnlineMedia media;
+        long stamp=binary.readStamp(ticket);
+        try {
+            Path exe=binary.verified();
+            String runtime=binary.runtime();
+            String json=run(clientArgs(args(exe,link,opt,null,null,limit,runtime),link,client),ticket,null,null,limit,log);
+            try { media=OnlineMedia.select(json,opt.minutes); }
+            catch (RuntimeException malformed) { log.extractor=true; throw new Failure("format"); }
+            catch (Failure ex) {
+                if ("format".equals(ex.key)) { log.extractor=true; binary.extractorFailed(); }
+                throw ex;
+            }
+            binary.observedVersion(media.version());
+            if (link.youtube() && !link.id().equals("yt:"+media.id())) throw new Failure("failed");
+            progress.percent(0);
+            run(clientArgs(args(binary.verified(),link,opt,media.format(),"-",limit,binary.runtime()),link,client),
+                    ticket,progress::percent,prefix==null?"":prefix,limit,log);
+        } finally { YtBinary.use.unlockRead(stamp); }
+        return media;
+    }
+
     private CompletableFuture<AudioStore.Entry> attempt(OnlineLink link,Options opt,Progress progress,ImportQueue.Ticket ticket,
-                                     ImportLog log,long limit,String client) throws Exception {
+                                     ImportLog log,long limit) throws Exception {
         String prefix="online-"+UUID.randomUUID()+".";
         CompletableFuture<AudioStore.Entry> submitted=null;
         try {
-            progress.stage(client.isEmpty()?"info":"retry");
-            OnlineMedia media;
-            long stamp=binary.readStamp(ticket);
-            try {
-                Path exe=binary.verified();
-                String runtime=binary.runtime();
-                String json=run(clientArgs(args(exe,link,opt,null,null,limit,runtime),link,client),ticket,null,null,limit,log);
-                try { media=OnlineMedia.select(json,opt.minutes); }
-                catch (Failure ex) {
-                    if ("format".equals(ex.key)) { log.extractor=true; binary.extractorFailed(); }
-                    throw ex;
-                }
-                binary.observedVersion(media.version());
-                if (link.youtube() && !link.id().equals("yt:"+media.id())) throw new Failure("failed");
-                progress.percent(0);
-                run(clientArgs(args(binary.verified(),link,opt,media.format(),"-",limit,binary.runtime()),link,client),
-                        ticket,progress::percent,prefix,limit,log);
-            } finally { YtBinary.use.unlockRead(stamp); }
+            var download=sources.download(link,opt,progress,ticket,log,limit,prefix,tmp.resolve(prefix+"audio"));
+            var media=download.media();
             Path result;
             try (var files = Files.newDirectoryStream(tmp,prefix+"*")) {
                 var it = files.iterator();
@@ -239,10 +259,26 @@ class OnlineDownloader implements AutoCloseable {
             var sniff = AudioFormatSniffer.sniff(result);
             switch (sniff.format()) {
                 case M4A_AAC_LC, OPUS_WEBM, OPUS_OGG -> {}
-                default -> throw new Failure("format",sniff.reason());
+                default -> {
+                    sources.verified(download,false);
+                    throw new Failure("format",sniff.reason());
+                }
             }
             if (sniff.durationMs()>60000L*opt.minutes+1000) throw new Failure("long");
-            var source = new AudioStore.Source(link.id(),link.url(),media.title(),media.artist(),media.seconds());
+            int seconds=media.seconds();
+            if (download.source()==com.chenjin.etchedplus.client.SourceStatus.Source.YOUTUBE_RELAY) {
+                try { seconds=(int)AudioFormatSniffer.relaySeconds(result,opt.minutes*60,ticket::remaining); }
+                catch (Failure failure) { throw failure; }
+                catch (IOException invalid) {
+                    sources.verified(download,false);
+                    throw new Failure("format");
+                }
+                if (seconds>opt.minutes*60) throw new Failure("long");
+            }
+            ticket.remaining();
+            if (!SourceHealth.enabled(download.source())) throw new Failure("disabled");
+            sources.verified(download,true);
+            var source = new AudioStore.Source(link.id(),link.url(),media.title(),media.artist(),seconds);
             synchronized (this) {
                 if (closed) throw new Failure("unavailable");
             }
@@ -250,7 +286,7 @@ class OnlineDownloader implements AutoCloseable {
             submitted=store.add(result,media.title(),opt.capacity,source,ticket,opt.owner(),opt.ownerQuota());
             return submitted;
         } finally {
-            if (submitted==null) cleanup(prefix);
+            if (submitted==null) ticket.writer=ticket.writer.thenRun(()->cleanup(prefix));
             else submitted.whenComplete((entry,error)->cleanup(prefix));
         }
     }
@@ -264,7 +300,11 @@ class OnlineDownloader implements AutoCloseable {
     static String capture(InputStream input,Path target,long limit) throws IOException {
         try (input; var output=Files.newOutputStream(target,StandardOpenOption.CREATE_NEW)) {
             byte[] buffer=new byte[32768];
-            for (int n;(n=input.read(buffer))>=0;) {
+            while (true) {
+                int n;
+                try { n=input.read(buffer); }
+                catch (IOException pipe) { throw new Failure("failed"); }
+                if (n<0) break;
                 if ((limit-=n)<0) throw new Failure("full");
                 output.write(buffer,0,n);
             }
@@ -301,7 +341,44 @@ class OnlineDownloader implements AutoCloseable {
         }
         return buf.toString();
     }
+    private static String probeBytes(InputStream input) throws IOException {
+        byte[] bytes=input.readNBytes(4096);
+        String head=new String(bytes,StandardCharsets.ISO_8859_1);
+        if (bytes.length<16 || !(head.startsWith("ftyp",4) || head.startsWith("OggS")
+                || ByteBuffer.wrap(bytes).getInt()==0x1a45dfa3)) throw new Failure("format");
+        return "";
+    }
     ProcessBuilder process(List<String> args) { return new ProcessBuilder(args); }
+
+    static String output(Future<String> out,ImportQueue.Ticket ticket,boolean writing) throws Exception {
+        try {
+            while (true) {
+                try { return out.get(Math.min(ticket.remaining(),100_000_000L),TimeUnit.NANOSECONDS); }
+                catch (TimeoutException waiting) { ticket.remaining(); }
+            }
+        } catch (ExecutionException ex) {
+            ticket.remaining();
+            if (ex.getCause() instanceof Failure failure) throw failure;
+            if (ex.getCause() instanceof IOException io) {
+                if (writing) throw io; // capture already classified pipe reads. Disk errors are terminal.
+                throw new Failure("failed");
+            }
+            throw ex;
+        }
+    }
+
+    Future<String> writeAudio(InputStream input,Path target,long limit,ImportQueue.Ticket ticket) {
+        // A queued writer must also signal completion. Never cancel this future.
+        var done=new CompletableFuture<Void>();
+        var future=pipes.submit(()->{
+            try {
+                ticket.remaining();
+                return capture(input,target,limit);
+            } finally { done.complete(null); }
+        });
+        ticket.writer=done;
+        return future;
+    }
 
     private String run(List<String> args,ImportQueue.Ticket ticket,IntConsumer progress,String prefix,long limit,ImportLog log) throws Exception {
         log.exit="n/a"; log.extractor=false;
@@ -322,31 +399,39 @@ class OnlineDownloader implements AutoCloseable {
             running.add(proc);
         }
         Future<String> out = null, err = null;
+        boolean writing=prefix!=null && !prefix.isEmpty();
         try {
             proc.getOutputStream().close();
             try {
-                out = pipes.submit(() -> prefix==null ? read(proc.getInputStream(),8<<20,null,null) : capture(proc.getInputStream(),tmp.resolve(prefix+"audio"),limit));
+                if (writing) out=writeAudio(proc.getInputStream(),tmp.resolve(prefix+"audio"),limit,ticket);
+                else out=pipes.submit(()->prefix==null ? read(proc.getInputStream(),8<<20,null,null) :
+                        probeBytes(proc.getInputStream()));
                 err = pipes.submit(() -> read(proc.getErrorStream(),32768,progress,log));
             } catch (RejectedExecutionException busy) {
                 throw new Failure("busy",busy.toString());
             }
             while (!proc.waitFor(Math.min(ticket.remaining(),TimeUnit.MILLISECONDS.toNanos(200)),TimeUnit.NANOSECONDS)) {
                 ticket.remaining();
-                if (out.isDone()) out.get();
+                if (out.isDone()) {
+                    String value=output(out,ticket,writing);
+                    if ("".equals(prefix)) return value;
+                }
             }
             log.exit=Integer.toString(proc.exitValue());
-            String detail = err.get(ticket.remaining(),TimeUnit.NANOSECONDS).strip();
+            String detail = output(err,ticket,false).strip();
             if (proc.exitValue()!=0) {
+                log.definitive|=Fallbacks.definitive(detail);
+                if (writing) output(out,ticket,true);
                 if (log.extractor) binary.extractorFailed();
                 String key = detail.contains("[PYI-") ? "unavailable" : OnlineMedia.error(detail);
                 binary.failed("exit "+proc.exitValue()+" ("+key+")");
                 throw new Failure(key);
             }
-            return out.get(ticket.remaining(),TimeUnit.NANOSECONDS);
+            return output(out,ticket,writing);
         } finally {
-            if (out!=null) out.cancel(true);
+            if (out!=null && !writing) out.cancel(true);
             if (err!=null) err.cancel(true);
-            if (proc.isAlive() || hasDescendants(proc)) kill(proc,ticket.deadline);
+            if (proc.isAlive() || hasDescendants(proc)) kill(proc,ticket.attemptDeadline);
             closeQuietly(proc.getInputStream());
             closeQuietly(proc.getErrorStream());
             running.remove(proc);
@@ -405,6 +490,7 @@ class OnlineDownloader implements AutoCloseable {
             closeQuietly(p.getInputStream());
             closeQuietly(p.getErrorStream());
         }
+        sources.stop();
         pipes.shutdownNow();
         binary.close();
         long wait = System.nanoTime()+TimeUnit.SECONDS.toNanos(5);

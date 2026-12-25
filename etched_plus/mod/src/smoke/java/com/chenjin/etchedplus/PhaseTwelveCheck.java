@@ -148,14 +148,21 @@ public final class PhaseTwelveCheck {
     }
 
     private static void config() throws Exception {
-        assert Config.CINEMATIC.getDefault();
-        assert Config.CINEMATIC.getPath().equals(List.of("compat","cinematicInteractions"));
+        assert !StationIds.ENABLED;
+        var legacy=com.electronwill.nightconfig.core.CommentedConfig.inMemory();
+        legacy.set("compat.cinematicInteractions",true);
+        legacy.set("compat."+Config.DYNAMIC_LIGHTS.getPath().get(1),false);
+        Config.CLIENT.correct(legacy);
+        assert !legacy.contains("compat.cinematicInteractions");
+        assert Boolean.FALSE.equals(legacy.get(Config.DYNAMIC_LIGHTS.getPath()));
+        assert !Config.CLIENT.getValues().contains(List.of("compat","cinematicInteractions"));
         assert EtchSession.Access.class.getMethod("etchedPlus$pos")!=null;
         for (String locale:List.of("zh_tw","zh_cn","en_us")) {
             var lang=JsonParser.parseString(Files.readString(ROOT.resolve("lang/"+locale+".json"))).getAsJsonObject();
-            for (String key:List.of("etched_plus.configuration.cinematicInteractions","etched_plus.cinematic.hint.etching",
+            for (String key:List.of("etched_plus.cinematic.hint.etching",
                     "etched_plus.cinematic.hint.album","etched_plus.cinematic.url","etched_plus.cinematic.title"))
                 assert lang.has(key) && !lang.get(key).getAsString().isBlank() : locale+" "+key;
+            assert !lang.has("etched_plus.configuration.cinematicInteractions");
         }
     }
 

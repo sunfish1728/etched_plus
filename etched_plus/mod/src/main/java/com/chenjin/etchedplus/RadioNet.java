@@ -184,10 +184,12 @@ public final class RadioNet {
                 && allowed(player.containerMenu==menu,menu.stillValid(player),player.isAlive(),player.isSpectator());
     }
     // Etched calls the captured consumer later, possibly after the menu has closed.
-    public static boolean allowWrite(ServerPlayer player,RadioMenu menu,RadioBlockEntity radio) {
-        if (radio==null || !valid(player,menu,radio)) return false;
+    public static void writeUrl(ServerPlayer player,RadioMenu menu,RadioBlockEntity radio,String url,Consumer<String> apply) {
+        if (radio==null || !valid(player,menu,radio)) return;
         jobs.supersede(address(radio));
-        return true;
+        if (PlusSource.matches(url) && EtchCompat.radio() && radio instanceof Original original)
+            start(player,menu,radio,original,new Submit(menu.containerId,0,url),url);
+        else apply.accept(url);
     }
     private static void reject(ServerPlayer player,Submit p,String key) {
         if (player.hasDisconnected() || !present(player.connection.connection)) return;
@@ -207,27 +209,35 @@ public final class RadioNet {
         var key=address(radio);
         var kind=classify(p.input);
         boolean restore=kind==Kind.ONLINE && p.input.equals(original.etchedPlus$source());
-        if (kind==Kind.STORED && !stored(p.input)) { reject(player,p,"missing"); return; }
         jobs.supersede(key);
         ToolNet.hint(player,false);
-        if (kind!=Kind.ONLINE || restore) {
-            if (!restore) menu.setUrl(p.input);
+        if (kind==Kind.STREAM) {
+            menu.setUrl(p.input);
             send(player,new Update(p.menu,p.serial,p.input.isEmpty()?Stage.IDLE:Stage.READY,p.input.isEmpty()?0:100,Component.empty(),false,""));
             return;
         }
-        if (!jobs.makeRoom(old->old.failed)) { reject(player,p,"retry"); return; }
+        start(player,menu,radio,original,p,restore ? radio.getUrl() : kind==Kind.STORED ? p.input : null);
+    }
+    private static void start(ServerPlayer player,RadioMenu menu,RadioBlockEntity radio,Original original,Submit p,String stored) {
+        var key=address(radio);
+        if (!jobs.makeRoom(old->old.failed)) {
+            if (present(player.connection.connection)) reject(player,p,"retry");
+            else player.sendSystemMessage(Component.translatable("etched_plus.radio.retry"));
+            return;
+        }
         original.etchedPlus$advance();
         radio.setChanged();
         var job=new Job(player.server,key,radio,original,p);
         jobs.put(key,job);
-        job.watch(player,menu,p.serial);
-        job.resolve(player);
+        if (present(player.connection.connection)) job.watch(player,menu,p.serial);
+        if (stored==null) job.resolve(player);
+        else {
+            job.submitter=player.getUUID();
+            job.publish(Stage.VERIFYING,0,Component.empty());
+            job.ready=stored;
+            job.tick();
+        }
     }
-    private static boolean stored(String url) {
-        try { new PlusSource().resolveTracks(url,null,java.net.Proxy.NO_PROXY); return true; }
-        catch (java.io.IOException missing) { return false; }
-    }
-
     // Server thread only. The job identity is the per-radio request token.
     static final class Pending<K,V> extends LinkedHashMap<K,V> {
         private final Consumer<V> cancel;
@@ -293,7 +303,7 @@ public final class RadioNet {
         final net.minecraft.server.MinecraftServer server;
         final Address key;
         final Submit packet;
-        final boolean youtube;
+        final boolean online,youtube;
         final Snapshot snapshot;
         final List<Viewer> viewers=new ArrayList<>();
         long deadline=System.nanoTime()+TTL;
@@ -301,12 +311,14 @@ public final class RadioNet {
         UUID submitter;
         Update latest;
         String ready;
-        boolean failed;
+        boolean failed,checking;
         Job(net.minecraft.server.MinecraftServer server,Address key,RadioBlockEntity radio,Original original,Submit p) {
             this.server=server;
             this.key=key;
             packet=p;
-            youtube=OnlineLink.parse(p.input).youtube();
+            var link=OnlineLink.parse(p.input);
+            online=link!=null && !p.input.equals(original.etchedPlus$source());
+            youtube=online && link.youtube();
             snapshot=new Snapshot(radio.getUrl(),original.etchedPlus$source(),new Identity(original.etchedPlus$id(),original.etchedPlus$revision()));
         }
         void watch(ServerPlayer viewer,RadioMenu openMenu,int serial) {
@@ -320,7 +332,8 @@ public final class RadioNet {
                     && radio.getBlockState().getBlock() instanceof gg.moonflower.etched.common.block.RadioBlock
                     && snapshot.accepts(true,radio.getUrl(),o.etchedPlus$source(),new Identity(o.etchedPlus$id(),o.etchedPlus$revision()));
         }
-        void tick() {
+        void tick() { tick(false); }
+        void tick(boolean verified) {
             if (jobs.get(key)!=this) return;
             prune(viewers,Viewer::open);
             var level=server.getLevel(key.dimension);
@@ -333,18 +346,25 @@ public final class RadioNet {
                 if (expired && !failed) notifyFailure(Component.translatable("etched_plus.online.timeout"));
                 return;
             }
-            if (!failed && (!Config.bool(Config.ONLINE) || !Config.bool(youtube?Config.YOUTUBE:Config.BILI))) {
+            if (online && !failed && (!Config.bool(Config.ONLINE) || !Config.bool(youtube?Config.YOUTUBE:Config.BILI))) {
                 progress(Stage.FAILED,0,Component.translatable("etched_plus.online.disabled"));
                 return;
             }
             if (action!=Action.APPLY) return;
-            if (!stored(ready)) {
-                progress(Stage.FAILED,0,Component.translatable("etched_plus.radio.missing"));
+            if (!verified) {
+                if (checking) return;
+                checking=true;
+                PlusSource.verify(ready).whenCompleteAsync((entry,error)->{
+                    checking=false;
+                    if (jobs.get(key)!=this || failed) return;
+                    if (error!=null) progress(Stage.FAILED,0,Component.translatable("etched_plus.radio.missing"));
+                    else tick(true); // recheck loaded chunk, radio identity and revision before applying
+                },server);
                 return;
             }
             jobs.remove(key);
             radio.setUrl(ready);
-            ((Original)radio).etchedPlus$remember(packet.input);
+            if (online) ((Original)radio).etchedPlus$remember(packet.input);
             radio.setChanged();
             level.sendBlockUpdated(key.pos,radio.getBlockState(),radio.getBlockState(),3);
             publish(Stage.READY,100,Component.empty());
@@ -362,7 +382,7 @@ public final class RadioNet {
             }
         }
         void publish(Stage stage,int value,Component reason) {
-            latest=new Update(packet.menu,packet.serial,stage,value,reason,true,packet.input);
+            latest=new Update(packet.menu,packet.serial,stage,value,reason,online,online ? packet.input : "");
             for (var viewer:viewers) viewer.update(latest);
         }
         public void progress(Stage stage,int value,Component reason) {
@@ -379,7 +399,7 @@ public final class RadioNet {
         }
         void notifyFailure(Component reason) {
             var player=server.getPlayerList().getPlayer(submitter);
-            if (player!=null) player.sendSystemMessage(OnlineSource.manualHint(reason));
+            if (player!=null) player.sendSystemMessage(online ? OnlineSource.manualHint(reason) : reason);
         }
         void resolve(ServerPlayer player) {
             submitter=player.getUUID();

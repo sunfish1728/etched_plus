@@ -36,7 +36,7 @@ public final class MixinPrecheck {
             Map.entry("RadioMenuMixin", List.of("captureRadio")),
             Map.entry("RadioBlockEntityMixin", List.of("loadSource","saveSource","resetSource")),
             Map.entry("EtchingMenuMixin", List.of("vinyl", "lock", "quick", "reset", "start", "idle", "ready",
-                    "url", "change", "tracks", "status")),
+                    "url", "change", "tracks", "status", "disc", "label", "removed", "closed")),
             Map.entry("EtchingScreenMixin", List.of("editable", "boxFocus", "screenFocus", "keepInput",
                     "keepTypedUrl", "drawX", "drawY", "clickX", "clickY", "arrow", "cross")),
             Map.entry("OnlineAudioMixin", List.of("claim", "decode")),
@@ -114,6 +114,10 @@ public final class MixinPrecheck {
             if (problems.isEmpty() && mixin.equals("EtchingMenuMixin")) {
                 expect(target, "<init>", null, "lock",5,problems);
                 expect(target, "setupResultSlot", "()V", "start",1,problems);
+                expect(target, "m_6877_", "(Lnet/minecraft/world/entity/player/Player;)V", "removed",1,problems);
+                expect(target, null, READY_DESC, "closed",1,problems);
+                expect(target, null, PRODUCE_DESC, "disc",1,problems);
+                expect(target, null, PRODUCE_DESC, "label",1,problems);
                 expect(target, null, PRODUCE_DESC, "tracks",1,problems);
                 expect(target, null, PRODUCE_DESC, "status",1,problems);
                 expect(target, null, PRODUCE_DESC, "url",8,problems);
@@ -139,6 +143,7 @@ public final class MixinPrecheck {
         field(c, "result", "Lnet/minecraft/world/Container;", p);
         var setup = need(c, "setupResultSlot", "()V", p);
         need(c, "checkStatus", "(Ljava/lang/String;)V", p);
+        need(c, "m_6877_", "(Lnet/minecraft/world/entity/player/Player;)V", p);
         need(c, "m_7648_", "(Lnet/minecraft/world/entity/player/Player;I)" + STACK, p);
         var setUrl = need(c, "setUrl", "(Ljava/lang/String;)V", p);
         var init = need(c, "<init>", "(ILnet/minecraft/world/entity/player/Inventory;"

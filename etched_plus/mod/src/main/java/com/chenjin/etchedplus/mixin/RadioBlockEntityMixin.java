@@ -24,6 +24,7 @@ public abstract class RadioBlockEntityMixin implements RadioNet.Original {
     @Inject(method="m_142466_",at=@At("HEAD"))
     private void etchedPlus$loadSource(CompoundTag tag,CallbackInfo ci) {
         if (EtchCompat.radio()) {
+            Cleanup.observe((RadioBlockEntity)(Object)this);
             var identity=RadioNet.identity(tag);
             etchedPlus$id=identity.id();
             etchedPlus$revision=identity.version();
@@ -39,6 +40,7 @@ public abstract class RadioBlockEntityMixin implements RadioNet.Original {
     }
     @Inject(method="setUrl",at=@At("HEAD"))
     private void etchedPlus$resetSource(String url,CallbackInfo ci) {
+        Cleanup.observe((RadioBlockEntity)(Object)this);
         if (!java.util.Objects.equals(((RadioBlockEntity)(Object)this).getUrl(),url)) {
             etchedPlus$revision++;
             etchedPlus$link="";
