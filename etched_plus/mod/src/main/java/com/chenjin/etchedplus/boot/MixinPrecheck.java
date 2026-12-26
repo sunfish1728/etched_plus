@@ -43,6 +43,7 @@ public final class MixinPrecheck {
             Map.entry("RawAudioSourceMixin", List.of("freshStream")),
             Map.entry("Mp3InputStreamMixin", List.of("samples")),
             Map.entry("SoundTrackerMixin", List.of("failed")),
+            Map.entry("TurntableMixin", List.of("start", "stop")),
             Map.entry("HopperMixin", List.of("pickup")),
             Map.entry("FurnaceMixin", List.of("remove", "removeNoUpdate")),
             Map.entry("DiscRecipeMixin", List.of("recipes")),
@@ -53,6 +54,7 @@ public final class MixinPrecheck {
             Map.entry("ChannelMixin", List.of("gain")));
     /** Methods merged (not injected) into the target; their presence is the proof of application. */
     public static final Map<String, List<String>> MERGED = Map.of(
+            "TurntableMixin", List.of("etchedPlus$turntable","m_5995_","m_58483_","handleUpdateTag","onDataPacket","getRenderBoundingBox"),
             "RadioScreenMixin", List.of("etchedPlus$radio","etchedPlus$url","etchedPlus$canEdit"),
             "RadioMenuMixin", List.of("etchedPlus$radio"),
             "RadioBlockEntityMixin", List.of("etchedPlus$source","etchedPlus$remember","etchedPlus$id","etchedPlus$revision","etchedPlus$advance"),
@@ -67,6 +69,14 @@ public final class MixinPrecheck {
         var problems = new ArrayList<String>();
         try {
             switch (mixin) {
+                case "TurntableMixin" -> {
+                    field(target,"f_238695_","J",problems);
+                    field(target,"f_238572_","J",problems);
+                    need(target,"m_271687_","()V",problems);
+                    need(target,"m_272088_","()V",problems);
+                    for (var m:target.methods)
+                        if (MERGED.get(mixin).contains(m.name)) problems.add("existing method "+m.name);
+                }
                 case "DiscRecipeMixin" -> need(target,target.methods.stream().anyMatch(m->m.name.equals("m_5787_")) ? "m_5787_" : "apply",
                         "(Ljava/util/Map;Lnet/minecraft/server/packs/resources/ResourceManager;Lnet/minecraft/util/profiling/ProfilerFiller;)V",problems);
                 case "RadioScreenMixin" -> {

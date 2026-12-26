@@ -125,6 +125,7 @@ public final class EtchCompat {
             Map.entry("ChannelMixin", "record volume multiplier (vanilla volume)"),
             Map.entry("DiscRecipeMixin", "pressing.allowDiscSmelting=false (Etched's disc smelting recipe stays)"),
             Map.entry("FurnaceMixin", "hot puck timer start on furnace extraction (starts on the next inventory tick)"),
+            Map.entry("TurntableMixin", "jukebox disc appearance and progress"),
             Map.entry("HopperMixin", "hopper pickup lock for freshly etched discs"));
 
     /** One WARN line listing every mixin that did not apply and what was switched off. Never throws. */

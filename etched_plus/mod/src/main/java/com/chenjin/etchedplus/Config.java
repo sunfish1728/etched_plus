@@ -44,7 +44,7 @@ public final class Config {
     public static final ForgeConfigSpec.BooleanValue CONTINUE;
     public static final ForgeConfigSpec.BooleanValue ETCH, PREVIEW, PARTICLES;
     public static final ForgeConfigSpec.DoubleValue SECONDS, VOLUME, RECORD_VOLUME;
-    public static final ForgeConfigSpec.BooleanValue NORMALIZE_LOUDNESS;
+    public static final ForgeConfigSpec.BooleanValue NORMALIZE_LOUDNESS, TURNTABLE, HORN;
     public static final ForgeConfigSpec.DoubleValue TARGET_LOUDNESS, MAX_LOUDNESS_BOOST;
     static final ForgeConfigSpec.EnumValue<Eject> EJECT;
     static final ForgeConfigSpec.IntValue PICKUP;
@@ -142,11 +142,15 @@ public final class Config {
         MAX_LOUDNESS_BOOST = b.defineInRange("maxLoudnessBoostDb",6.0,0.0,12.0);
         RECORD_VOLUME = b.comment("Multiplier for jukebox and music-disc sounds, which are in the Records category (vanilla and Etched discs). Note blocks are excluded. 1.0 is vanilla loudness; applied after the vanilla clamp, so values above 1 really are louder. Hearing distance is unchanged.").defineInRange("recordVolumeMultiplier",1.5,0.0,4.0);
         b.pop();
+        b.push("turntable");
+        TURNTABLE = b.comment("Show the vinyl player on vanilla jukeboxes.").define("enabled",true);
+        HORN = b.comment("Show the brass horn on the vinyl player.").define("horn",true);
+        b.pop();
         CLIENT = b.build();
 
         SERVER_BOOLS = List.of(ENABLED, ONLINE, YOUTUBE, BILI, DIRECT, RELAY, AUTO_LIST, AUTO, AUTO_JS, ETCH, CONTINUE, PRESS_ENABLED, LIBRARY, SHARE_UPLOADS);
         COMMON_BOOLS = List.of(DISC_SMELTING);
-        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, NORMALIZE_LOUDNESS);
+        CLIENT_BOOLS = List.of(TOASTS, PREVIEW, PARTICLES, DYNAMIC_LIGHTS, FANCY_PARTICLES, NORMALIZE_LOUDNESS, TURNTABLE, HORN);
     }
 
     public static boolean bool(ForgeConfigSpec.BooleanValue value) {

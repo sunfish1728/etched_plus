@@ -50,6 +50,16 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         }
         if ("precheck".equals(mode) && name.replace('/','.').equals("gg.moonflower.etched.common.menu.EtchingMenu")) rename(node);
         if (name.replace('/','.').equals("net.minecraft.client.sounds.SoundEngine")) sounds(node);
+        if (name.replace('/','.').equals("net.minecraft.world.level.block.entity.JukeboxBlockEntity")) {
+            for (var f:node.fields) {
+                if (f.name.equals("tickCount")) f.name="f_238695_";
+                if (f.name.equals("recordStartedTick")) f.name="f_238572_";
+            }
+            for (var m:node.methods) {
+                if (m.name.equals("startPlaying")) m.name="m_271687_";
+                if (m.name.equals("stopPlaying")) m.name="m_272088_";
+            }
+        }
         return node;
     }
     // Here rather than on the transformed node: Mixin reads the class again to compute its locals.
@@ -263,6 +273,13 @@ public final class TransformCheck extends MixinServiceAbstract implements IClass
         node=service.getClassNode(name);
         assert transformer.transformClass(env,name,node);
         for (var method:List.of("m_7407_","m_8016_","m_19170_","m_19195_")) refusal(node,method);
+        name="net.minecraft.world.level.block.entity.JukeboxBlockEntity";
+        node=service.getClassNode(name);
+        var save=node.methods.stream().filter(m->m.name.equals("saveAdditional")).findFirst().orElseThrow();
+        var diskCalls=calls(save);
+        assert transformer.transformClass(env,name,node) : name;
+        assert node.methods.contains(save) && calls(save).equals(diskCalls);
+        assert com.chenjin.etchedplus.boot.MixinPrecheck.verify("TurntableMixin",node).isEmpty();
         name="net.minecraft.world.level.block.entity.HopperBlockEntity";
         node=service.getClassNode(name);
         // ForgeGradle supplies Mojmap Minecraft classes, production uses SRG.

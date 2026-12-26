@@ -97,7 +97,7 @@ public final class VinylModels {
         return VinylModels::etchedColor;
     }
     // Etched 3.0.4's own provider.
-    static int etchedColor(ItemStack stack,int index) {
+    public static int etchedColor(ItemStack stack,int index) {
         if (index==0) return EtchedMusicDiscItem.getDiscColor(stack);
         if (index>2 || !EtchedMusicDiscItem.getPattern(stack).isColorable()) return -1;
         return index==1 ? EtchedMusicDiscItem.getLabelPrimaryColor(stack) : EtchedMusicDiscItem.getLabelSecondaryColor(stack);

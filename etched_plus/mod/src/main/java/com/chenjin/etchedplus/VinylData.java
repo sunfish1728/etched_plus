@@ -36,7 +36,7 @@ public record VinylData(String kind, int color, List<Layer> layers) {
         for (int i=0;i<3;i++) totals[i]+=((rgb>>(16-i*8))&255)*weight;
     }
     static final String KEY = "etched_plus:vinyl";
-    static final VinylData BLACK = new VinylData("black",0x1d1d21);
+    public static final VinylData BLACK = new VinylData("black",0x1d1d21);
     static final VinylData CLEAR = new VinylData("clear",0xe6edf0);
     static final int DEFAULT_DISC = 0x515151;
 
@@ -129,7 +129,7 @@ public record VinylData(String kind, int color, List<Layer> layers) {
         return result;
     }
     // Label colours never contribute.
-    static VinylData body(CompoundTag tag) {
+    public static VinylData body(CompoundTag tag) {
         if (tag==null) return BLACK;
         var data=read(tag);
         var display=tag.getCompound("display");

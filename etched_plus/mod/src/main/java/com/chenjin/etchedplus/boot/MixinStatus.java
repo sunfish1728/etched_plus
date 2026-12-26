@@ -29,6 +29,7 @@ public final class MixinStatus {
         m.put("RadioBlockEntityMixin", List.of("gg.moonflower.etched.common.blockentity.RadioBlockEntity"));
         m.put("EtchingMenuMixin", List.of("gg.moonflower.etched.common.menu.EtchingMenu"));
         m.put("EtchingResultMixin", List.of("gg.moonflower.etched.common.menu.EtchingMenu$2"));
+        m.put("TurntableMixin", List.of("net.minecraft.world.level.block.entity.JukeboxBlockEntity"));
         m.put("HopperMixin", List.of("net.minecraft.world.level.block.entity.HopperBlockEntity"));
         m.put("DiscRecipeMixin", List.of("net.minecraft.world.item.crafting.RecipeManager"));
         m.put("FurnaceMixin", List.of("net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity"));

@@ -2,7 +2,7 @@
 
 YouTube, Bilibili and local audio on [Etched](https://www.curseforge.com/minecraft/mc-mods/etched) discs.
 
-Version: 0.15.0 (Beta) · Minecraft 1.20.1 Forge
+Version: 0.16.0 (Beta) · Minecraft 1.20.1 Forge
 
 ## Content
 - YouTube / Bilibili links → music discs; yt-dlp is downloaded automatically, with optional fallback sources
@@ -11,6 +11,7 @@ Version: 0.15.0 (Beta) · Minecraft 1.20.1 Forge
 - Links and uploads for the radio
 - Song library: search and reuse songs already on the server
 - Loudness normalization between songs
+- The jukebox is a vinyl record player: the disc turns with its own colours and patterns
 - Vinyl pressing: coloured and clear vinyl, patterns, press templates
 - Old audio cleanup with a recoverable trash: `/etchedplus cleanup`
 
@@ -35,5 +36,6 @@ Etched 附属：把 YouTube、Bilibili 和本地音频做成唱片。
 - 关闭蚀刻台后继续蚀刻，收音机也能用
 - 歌曲库：搜索并重复使用服务器上的歌曲
 - 统一各歌曲音量
+- 原版唱片机改为黑胶唱机，播放时唱片会转动
 - 黑胶压片、彩胶与纹路
 - 前置：Etched 3.0.4，服务器与客户端都要安装

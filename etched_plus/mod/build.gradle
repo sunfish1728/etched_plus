@@ -236,6 +236,13 @@ tasks.register('phaseTwentyThreeBCheck', JavaExec) {
 }
 tasks.named('check') { dependsOn 'phaseTwentyThreeBCheck' }
 
+tasks.register('phaseTwentyFiveCheck', JavaExec) {
+    classpath = sourceSets.smoke.runtimeClasspath
+    mainClass = 'com.chenjin.etchedplus.PhaseTwentyFiveCheck'
+    enableAssertions = true
+}
+tasks.named('check') { dependsOn 'phaseTwentyFiveCheck' }
+
 tasks.register('phaseTwentyFourBCheck', JavaExec) {
     classpath = sourceSets.smoke.runtimeClasspath
     mainClass = 'com.chenjin.etchedplus.PhaseTwentyFourBCheck'
@@ -272,7 +279,7 @@ def prepareVanilla = tasks.register('preparePhaseSevenClasses', JavaExec) {
         args '--input', source.singleFile, '--output', vanillaClasses.get().asFile, '--map', names.singleFile, '--threads', '2'
     }
 }
-tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck','phaseTenCheck','phaseTwentyFourBCheck'] }.configureEach {
+tasks.matching { it.name in ['phaseSevenCheck','phaseNineCheck','phaseTenCheck','phaseTwentyFourBCheck','phaseTwentyFiveCheck'] }.configureEach {
     dependsOn prepareVanilla
     classpath = files(vanillaClasses) + classpath
 }
