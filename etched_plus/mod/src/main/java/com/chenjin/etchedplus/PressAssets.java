@@ -1,13 +1,16 @@
 package com.chenjin.etchedplus;
 
+import gg.moonflower.etched.core.registry.*;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.sounds.SoundEvent;
 import net.minecraft.world.item.*;
 import net.minecraft.world.item.crafting.*;
+import net.minecraft.world.level.ItemLike;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.event.BuildCreativeModeTabContentsEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.registries.*;
 
@@ -42,8 +45,28 @@ public final class PressAssets {
             ()->new VinylCooking<SmeltingRecipe>(RecipeSerializer.SMELTING_RECIPE,VinylCooking.Heat::new));
     static final RegistryObject<VinylCooking<BlastingRecipe>> RECYCLE_SERIALIZER=RECIPES.register("blasting",
             ()->new VinylCooking<BlastingRecipe>(RecipeSerializer.BLASTING_RECIPE,VinylCooking.Recycle::new));
+    private static final DeferredRegister<CreativeModeTab> TABS=DeferredRegister.create(Registries.CREATIVE_MODE_TAB,"etched_plus");
+    static final RegistryObject<CreativeModeTab> TAB=TABS.register("main",()->CreativeModeTab.builder()
+            .title(Component.translatable("itemGroup.etched_plus"))
+            .withTabsBefore(CreativeModeTabs.SPAWN_EGGS)
+            .icon(()->blank(VinylData.SAMPLE.with(java.util.List.of(new VinylData.Layer(VinylPattern.MARBLE,0xfff5ec,false))).stack(ROUGH.get(),1)))
+            .displayItems((parameters,output)->contents().forEach(output::accept)).build());
+
+    /** Everything from Etched and this mod, in the order it is used. */
+    static java.util.List<ItemStack> contents() {
+        var all=new java.util.ArrayList<ItemStack>();
+        for (var item:java.util.List.<ItemLike>of(EtchedBlocks.ETCHING_TABLE.get(),MACHINE.get(),EtchedBlocks.ALBUM_JUKEBOX.get(),
+                EtchedBlocks.RADIO.get(),EtchedItems.BOOMBOX.get(),EtchedItems.JUKEBOX_MINECART.get(),
+                EtchedItems.BLANK_MUSIC_DISC.get(),EtchedItems.MUSIC_LABEL.get(),EtchedItems.ALBUM_COVER.get()))
+            all.add(new ItemStack(item));
+        all.add(VinylData.CLEAR.stack(RESIN.get(),1));
+        all.add(VinylData.SAMPLE.stack(DYED.get(),1));
+        for (var item:java.util.List.of(PELLETS,HOT,COLD,ROUGH)) all.add(VinylData.make(item.get(),ItemStack.EMPTY));
+        TEMPLATES.values().forEach(item->all.add(new ItemStack(item.get())));
+        return all;
+    }
     static ItemStack blank(ItemStack source) {
-        return VinylData.blank(gg.moonflower.etched.core.registry.EtchedItems.BLANK_MUSIC_DISC.get(),source);
+        return VinylData.blank(EtchedItems.BLANK_MUSIC_DISC.get(),source);
     }
     private static RegistryObject<Item> item(String name) { return ITEMS.register(name,()->new Item(new Item.Properties())); }
     private static RegistryObject<SoundEvent> sound(String name) {
@@ -57,16 +80,7 @@ public final class PressAssets {
         TYPES.register(bus);
         SOUNDS.register(bus);
         RECIPES.register(bus);
-        bus.addListener((BuildCreativeModeTabContentsEvent event)->{
-            if (event.getTabKey()==CreativeModeTabs.FUNCTIONAL_BLOCKS) event.accept(MACHINE.get());
-            if (event.getTabKey()==CreativeModeTabs.INGREDIENTS) {
-                TEMPLATES.values().forEach(item->event.accept(item.get()));
-                event.accept(VinylData.CLEAR.stack(RESIN.get(),1));
-                event.accept(VinylData.SAMPLE.stack(DYED.get(),1));
-                for (var item : java.util.List.of(PELLETS,HOT,COLD,ROUGH))
-                    event.accept(VinylData.make(item.get(),ItemStack.EMPTY));
-            }
-        });
+        TABS.register(bus);
         var events = MinecraftForge.EVENT_BUS;
         events.addListener(HotPuck::slots);
         events.addListener(HotPuck::smelt);

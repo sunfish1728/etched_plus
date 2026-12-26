@@ -1,4 +1,5 @@
 {
+  "itemGroup.etched_plus": "蝕刻與蝕刻增強",
   "etched_plus.sources.reason.timeout": "連線逾時",
   "etched_plus.sources.reason.refused": "存取遭拒",
   "etched_plus.sources.reason.rate_limited": "請求過於頻繁",
